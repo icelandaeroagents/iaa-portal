@@ -1608,11 +1608,26 @@
         else if (key === "value") node.value = value;
         else if (key === "checked") node.checked = !!value;
         else if (key === "selected") { node.setAttribute("selected", ""); node.selected = true; }
+        else if (key === "style") setStyle(node, value);
         else node.setAttribute(key, value === true ? "" : value);
       });
     }
     appendChildren(node, Array.prototype.slice.call(arguments, 2));
     return node;
+  }
+
+  // Styles are set through the browser's style API, never as a style="" attribute:
+  // the site's Content-Security-Policy (style-src 'self') blocks inline style
+  // attributes, but allows styles set from script this way.
+  function setStyle(node, value) {
+    if (value && typeof value === "object") { Object.keys(value).forEach((k) => { node.style[k] = value[k]; }); return; }
+    String(value).split(";").forEach(function (decl) {
+      const i = decl.indexOf(":");
+      if (i < 1) return;
+      const prop = decl.slice(0, i).trim(), raw = decl.slice(i + 1).trim();
+      const important = /!important\s*$/i.test(raw);
+      node.style.setProperty(prop, raw.replace(/\s*!important\s*$/i, ""), important ? "important" : "");
+    });
   }
 
   function appendChildren(node, children) {
