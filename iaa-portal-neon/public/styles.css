@@ -2048,3 +2048,40 @@ button.wg-cell:hover { box-shadow: inset 0 0 0 1.5px var(--brand-strong); }
   .td-row > .td-right { flex: 1 0 100%; text-align: left; padding-left: calc(4.6rem + 0.9rem); }
   .tl-row > .tl-reasons { padding-left: 0; }
 }
+
+/* A person's name that opens their hours profile (management) */
+.person-link { color: inherit; font-weight: 700; text-decoration: none; border-bottom: 1px dotted currentColor; }
+.person-link:hover { color: var(--brand-strong); border-bottom-style: solid; }
+@media print { .person-link { border-bottom: 0; } }
+
+/* Staff picker on the Team front page */
+.staff-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem 1rem; }
+.staff-head h2 { font-size: 1rem; }
+.staff-find { max-width: 16rem; }
+.staff-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.5rem; }
+.staff-pick { display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0.75rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); text-decoration: none; }
+.staff-pick:hover { border-color: var(--brand-strong); background: var(--field); }
+.staff-pick[hidden] { display: none; }
+.staff-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.staff-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.staff-text .sub { font-size: 0.78rem; }
+.staff-dot { flex: none; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--line); }
+.staff-dot.is-on { background: var(--brand-strong); box-shadow: 0 0 0 3px var(--soft); }
+
+/* Team front page: To review first, the staff list beside it */
+.front-layout { display: grid; grid-template-columns: minmax(0, 2.3fr) minmax(15rem, 1fr); gap: 1.25rem; align-items: start; }
+.front-main { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; }
+.front-main > .panel { margin: 0; }
+.front-layout .staff-panel { position: sticky; top: 1rem; }
+.front-layout .staff-head { flex-direction: column; align-items: stretch; }
+.front-layout .staff-find { max-width: none; width: 100%; }
+.front-layout .staff-picks { grid-template-columns: minmax(0, 1fr); gap: 0.35rem; max-height: 70vh; overflow-y: auto; }
+.review-count.is-clear .review-n { color: var(--ok-ink); }
+@media (max-width: 960px) {
+  .front-layout { grid-template-columns: minmax(0, 1fr); }
+  .front-layout .staff-panel { position: static; }
+  .front-layout .staff-picks { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); max-height: none; }
+}
+.front-main .review-item { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0.35rem; }
+.front-main .review-item > .chip { grid-column: 1 / -1; }
+@media (max-width: 760px) { .front-main .review-item { grid-template-columns: minmax(0, 1fr); } }

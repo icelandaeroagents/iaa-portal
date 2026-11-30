@@ -160,7 +160,7 @@
         h("thead", null, h("tr", null, ["Asked", "Swap", "What changed", "Status", "Colleague answered", "Decided", "Roster editor"].map((x) => h("th", null, x)))),
         h("tbody", null, rows.map((s) => h("tr", null,
           h("td", null, stamp(s.created_at)),
-          h("td", null, h("b", null, s.requester_name), " ↔ ", h("b", null, s.colleague_name), s.message ? h("div", { class: "fineprint" }, "“" + s.message + "”") : null),
+          h("td", null, h("b", null, window.IAAPersonLink ? window.IAAPersonLink(h, s.requester_id, s.requester_name) : s.requester_name), " ↔ ", h("b", null, window.IAAPersonLink ? window.IAAPersonLink(h, s.colleague_id, s.colleague_name) : s.colleague_name), s.message ? h("div", { class: "fineprint" }, "“" + s.message + "”") : null),
           h("td", null, what(s)),
           h("td", null, h("span", { class: "chip " + (STATUS[s.status] || ["", ""])[1] }, (STATUS[s.status] || [s.status])[0])),
           h("td", null, stamp(s.colleague_answered_at)),

@@ -156,7 +156,7 @@
                     showLeave(main, ctx);
                   };
                   return h("tr", null,
-                    h("td", null, nameOf(l.profile_id)),
+                    h("td", null, window.IAAPersonLink ? window.IAAPersonLink(h, l.profile_id, nameOf(l.profile_id)) : nameOf(l.profile_id)),
                     h("td", null, range(l.start_date, l.end_date), l.note ? h("span", { class: "sub" }, l.note) : null),
                     h("td", null, LEAVE_LABEL[l.kind]),
                     h("td", null, dn),
@@ -172,7 +172,7 @@
       ? h("section", { class: "panel", "aria-labelledby": "la-h" },
           h("h2", { id: "la-h" }, "Approved leave coming up"),
           upcoming.length
-            ? h("ul", { class: "plain-list" }, upcoming.map((l) => h("li", null, `${nameOf(l.profile_id)}: ${range(l.start_date, l.end_date)}`, h("span", { class: "sub" }, LEAVE_LABEL[l.kind]))))
+            ? h("ul", { class: "plain-list" }, upcoming.map((l) => h("li", null, window.IAAPersonLink ? window.IAAPersonLink(h, l.profile_id, nameOf(l.profile_id)) : nameOf(l.profile_id), `: ${range(l.start_date, l.end_date)}`, h("span", { class: "sub" }, LEAVE_LABEL[l.kind]))))
             : h("p", { class: "empty" }, "Nobody is booked off."))
       : null;
 

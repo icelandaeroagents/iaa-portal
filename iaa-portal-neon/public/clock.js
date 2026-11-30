@@ -288,6 +288,11 @@
   // ======================================================================
   // Shared drawings for hours (December 2026): Timeline (week) and Calendar (month)
   // ======================================================================
+  // A person's name as a link to their hours profile (Hours -> Team -> person).
+  function personLink(h, id, name) {
+    if (window.IAAPersonLink) return window.IAAPersonLink(h, id, name);
+    return id ? h("a", { class: "person-link", href: "#/hours/team/person/" + id, title: "Open " + (name || "their") + " hours" }, name || "Former staff") : h("b", null, name || "Former staff");
+  }
   const ROLE_NAME = (r) => ({ management: "Management", staff: "Staff", station_lead: "Station lead" })[r] || "";
   const hmc = (min) => { const m = Math.max(0, Math.round(min || 0)); return Math.floor(m / 60) + ":" + pad(m % 60); };   // 12:05
   const isoDay = (ts) => new Date(ts).toLocaleDateString("en-CA", { timeZone: TZ });
@@ -559,7 +564,7 @@
       openNow.length ? h("ul", { class: "clock-list" }, openNow.map((s) => {
         const mins = minutesSince(s.clock_in);
         return h("li", { class: mins > FORGOT_AFTER ? "is-late" : "" },
-          h("b", null, s.person_name), ` since ${clock(s.clock_in)} ${new Date(s.clock_in).toDateString() !== new Date().toDateString() ? "(" + dayLabel(s.clock_in) + ")" : ""} · ${where(s, "in")} · ${hm(mins)}`,
+          personLink(h, s.profile_id, s.person_name), ` since ${clock(s.clock_in)} ${new Date(s.clock_in).toDateString() !== new Date().toDateString() ? "(" + dayLabel(s.clock_in) + ")" : ""} · ${where(s, "in")} · ${hm(mins)}`,
           mins > FORGOT_AFTER ? h("span", { class: "chip chip-sev-high" }, "Forgot to clock out?") : null,
           editButton(s));
       })) : h("p", { class: "empty" }, "Nobody is clocked in."));
@@ -575,7 +580,7 @@
           if (u.error) { ok.disabled = false; ctx.setStatus(status, u.error.message, true); return; }
           redraw();
         });
-        return h("li", null, h("b", null, s.person_name), ` · ${dayLabel(s.clock_in)} ${clock(s.clock_in)}–${s.clock_out ? clock(s.clock_out) : "…"}`,
+        return h("li", null, personLink(h, s.profile_id, s.person_name), ` · ${dayLabel(s.clock_in)} ${clock(s.clock_in)}–${s.clock_out ? clock(s.clock_out) : "…"}`,
           !s.in_confirmed ? h("div", null, "In: " + where(s, "in")) : null,
           s.out_confirmed === false ? h("div", null, "Out: " + where(s, "out")) : null,
           s.staff_note ? h("div", null, "Note: “", h("i", null, s.staff_note), "”") : null,
@@ -599,7 +604,7 @@
         };
         ok.addEventListener("click", () => decide("approved"));
         no.addEventListener("click", () => decide("declined"));
-        return h("li", null, h("b", null, r.person_name), " · ", reqWhen(r), h("div", null, "Reason: “", h("i", null, r.reason), "”"),
+        return h("li", null, personLink(h, r.profile_id, r.person_name), " · ", reqWhen(r), h("div", null, "Reason: “", h("i", null, r.reason), "”"),
           h("div", { class: "row" }, note, ok, no), m);
       })),
       h("p", { class: "fineprint" }, "Check it against the roster. Approving adds the shift exactly as asked, marked as added by you."))
@@ -679,7 +684,7 @@
       [inI, outI, lunchI].forEach((x) => x.addEventListener("input", showResult));
       showResult();
 
-      holder.append(h("h3", null, `${s.person_name} – ${dayLabel(s.clock_in)}`), context,
+      holder.append(h("h3", null, personLink(h, s.profile_id, s.person_name), ` – ${dayLabel(s.clock_in)}`), context,
         h("div", { class: "form-grid" },
           h("label", { class: "field" }, h("span", null, "Clock in (Iceland time)"), inI),
           h("label", { class: "field" }, h("span", null, "Clock out (Iceland time)"), outI),
@@ -701,7 +706,7 @@
           const toggle = h("button", { class: "btn btn-quiet btn-small", type: "button" }, teamOpen[id] ? "Hide shifts" : "Show shifts");
           toggle.addEventListener("click", () => { teamOpen[id] = !teamOpen[id]; redraw(); });
           const rowsOut = [h("tr", null,
-            h("td", null, h("b", null, nameOf(id))), h("td", null, String(t.shifts) + (list.some((s) => !s.clock_out) ? " (1 on shift)" : "")), h("td", null, hm(t.worked)),
+            h("td", null, personLink(h, id, nameOf(id))), h("td", null, String(t.shifts) + (list.some((s) => !s.clock_out) ? " (1 on shift)" : "")), h("td", null, hm(t.worked)),
             h("td", null, hm(t.shift)), h("td", null, t.extra ? h("b", null, hm(t.extra)) : "–"), h("td", null, String(t.lunches)), h("td", null, toggle))];
           if (teamOpen[id]) list.forEach((s) => rowsOut.push(h("tr", { class: "clock-sub" + (s.reviewed ? "" : " is-flag") },
             h("td", null, `${dayLabel(s.clock_in)} ${clock(s.clock_in)}–${s.clock_out ? clock(s.clock_out) : "on shift"}`),
@@ -764,7 +769,7 @@
         b.addEventListener("click", () => openEditor(shifts[0], b));
         return h("td", { class: [isWeekend(d) ? "is-wkd" : "", over ? "is-over" : "", flag ? "is-flag" : ""].join(" ").trim() }, b);
       });
-      return h("tr", null, h("th", { scope: "row" }, nameOf(id)), cells,
+      return h("tr", null, h("th", { scope: "row" }, personLink(h, id, nameOf(id))), cells,
         h("td", { class: "tot" }, String(t.shifts)), h("td", { class: "tot" }, hrs(t.worked)), h("td", { class: "tot" }, t.extra ? hrs(t.extra) : "–"), h("td", { class: "tot" }, String(t.lunches)));
     });
     const grid = h("section", { class: "panel clock-grid-panel", "aria-labelledby": "grid-h" },
@@ -808,6 +813,28 @@
     const openFrom = (s, anchor) => { openEditor(s, anchor); scrollToEditor(); };
     const notSetUp = (r) => r && r.error && /time_week_checks|time_checks|relation|schema cache/i.test(r.error.message || "");
 
+    // ---- Staff: choose a person to see their hours (top of the front page) ----
+    function staffPanel() {
+      const ids = people.filter((p) => p.active !== false).map((p) => p.id).sort((a, b) => personName(a).localeCompare(personName(b)));
+      const find = h("input", { type: "search", placeholder: "Find a person", "aria-label": "Find a person", class: "staff-find" });
+      const list = h("div", { class: "staff-picks" }, ids.map((id) => {
+        const p = people.find((x) => x.id === id) || {};
+        const open = openNow.find((s) => s.profile_id === id);
+        const a = h("a", { class: "staff-pick", href: "#/hours/team/person/" + id, title: "Open " + personName(id) + "’s hours" },
+          h("span", { class: "staff-dot" + (open ? " is-on" : ""), "aria-hidden": "true" }),
+          h("span", { class: "staff-text" }, h("b", null, personName(id)),
+            h("span", { class: "sub" }, open ? `On the clock since ${clock(open.clock_in)}` : ((p.station_codes || []).join(" · ") || ROLE_NAME(p.role)))));
+        a.dataset.name = personName(id).toLowerCase();
+        return a;
+      }));
+      find.addEventListener("input", () => {
+        const q = find.value.trim().toLowerCase();
+        list.querySelectorAll(".staff-pick").forEach((a) => { a.hidden = !!q && a.dataset.name.indexOf(q) === -1; });
+      });
+      return h("section", { class: "panel staff-panel", "aria-labelledby": "staff-pick-h" },
+        h("div", { class: "staff-head" }, h("h2", { id: "staff-pick-h" }, "Staff – choose a person to see their hours"), find), list);
+    }
+
     // ---- To review: only what needs a decision ----
     async function reviewView() {
       const since = new Date(Date.now() - 45 * 86400000).toISOString();
@@ -839,17 +866,21 @@
       const list = h("section", { class: "panel review-list" }, items.length ? items.map((it) => {
         const row = h("div", { class: "review-item" });
         row.append(h("span", { class: "chip " + it.tone }, it.kind),
-          h("div", { class: "review-what" }, h("div", null, h("b", null, it.s.person_name), ` · ${dayShort(isoDay(it.s.clock_in))}/${isoDay(it.s.clock_in).slice(0, 4)} · ${clock(it.s.clock_in)} → ${it.s.clock_out ? clock(it.s.clock_out) : "now"}`),
+          h("div", { class: "review-what" }, h("div", null, personLink(h, it.s.profile_id, it.s.person_name), ` · ${dayShort(isoDay(it.s.clock_in))}/${isoDay(it.s.clock_in).slice(0, 4)} · ${clock(it.s.clock_in)} → ${it.s.clock_out ? clock(it.s.clock_out) : "now"}`),
             h("div", { class: "sub" }, it.detail)),
           h("div", { class: "review-acts" }, it.acts(row)));
         return row;
       }) : h("p", { class: "empty" }, pendingReqs.length ? "No shifts to check – see the missed-shift requests below." : "Nothing to check – the hours are ready for payroll. ✓"));
-      return [
-        h("section", { class: "panel review-count" }, h("span", { class: "review-n" }, String(total)), h("span", null, total === 1 ? "thing to check" : "things to check"),
-          h("span", { class: "sub" }, ["Still on the clock", "Location not confirmed", "Comment from staff", "Over 12 hours"].map((k) => { const n = items.filter((i) => i.kind === k).length; return n ? `${n} ${k.toLowerCase()}` : null; }).filter(Boolean).concat(pendingReqs.length ? [`${pendingReqs.length} missed-shift ${pendingReqs.length === 1 ? "request" : "requests"}`] : []).join(" · "))),
-        notSetUp(cr) ? h("p", { class: "notice" }, "Run database update 51 to use “Looks right” on long shifts and the weekly Checked sign-off.") : null,
-        list, reqsPanel,
-        h("p", { class: "fineprint" }, "Looks right marks the shift checked; corrections keep their history and the person sees who corrected it. Shifts 15 minutes or more over 12 hours are listed; they leave this list once checked here, or when the person’s week is ticked Checked in the Week grid. The last 45 days are shown.")];
+      const count = h("section", { class: "panel review-count" + (total ? "" : " is-clear") }, h("span", { class: "review-n" }, total ? String(total) : "✓"), h("span", null, total ? (total === 1 ? "thing to check" : "things to check") : "Nothing to check – the hours are ready for payroll"),
+          h("span", { class: "sub" }, ["Still on the clock", "Location not confirmed", "Comment from staff", "Over 12 hours"].map((k) => { const n = items.filter((i) => i.kind === k).length; return n ? `${n} ${k.toLowerCase()}` : null; }).filter(Boolean).concat(pendingReqs.length ? [`${pendingReqs.length} missed-shift ${pendingReqs.length === 1 ? "request" : "requests"}`] : []).join(" · ")));
+      // Front page: what needs a decision first, the staff list beside it.
+      return [h("div", { class: "front-layout" },
+        h("div", { class: "front-main" },
+          count,
+          notSetUp(cr) ? h("p", { class: "notice" }, "Run database update 51 to use “Looks right” on long shifts and the weekly Checked sign-off.") : null,
+          items.length ? list : null, reqsPanel,
+          h("p", { class: "fineprint" }, "Looks right marks the shift checked; corrections keep their history and the person sees who corrected it. Shifts 15 minutes or more over 12 hours are listed; they leave this list once checked here, or when the person’s week is ticked Checked in the Week grid. The last 45 days are shown.")),
+        staffPanel())];
     }
 
     // ---- Week grid: the whole team's week, ticked off person by person ----
@@ -1131,7 +1162,7 @@
           h("tr", null, h("th", null, ""), h("th", { colspan: "3" }, `Shifts · ${per.shifts.label}`), h("th", { colspan: "3" }, `${per.extra.label}`)),
           h("tr", null, ["Name", "Shifts", "Shift hours (up to 12 h)", "Hours worked", "Additional hours", "Long shifts", "Lunches"].map((x) => h("th", null, x)))),
         h("tbody", null, rep.list.map((p) => h("tr", null,
-            h("td", null, h("b", null, p.name)), h("td", null, String(p.shifts)), h("td", null, hm(p.shiftMin)), h("td", null, hm(p.workedMin)),
+            h("td", null, personLink(h, p.id, p.name)), h("td", null, String(p.shifts)), h("td", null, hm(p.shiftMin)), h("td", null, hm(p.workedMin)),
             h("td", null, p.extraMin ? h("b", null, hm(p.extraMin)) : "–"), h("td", null, p.longShifts ? String(p.longShifts) : "–"), h("td", null, String(p.lunches)))),
           h("tr", { class: "clock-total" }, h("td", null, h("b", null, "Total")), h("td", null, String(rep.total.shifts)), h("td", null, hm(rep.total.shiftMin)), h("td", null, hm(rep.total.workedMin)),
             h("td", null, hm(rep.total.extraMin)), h("td", null, String(rep.total.longShifts)), h("td", null, String(rep.total.lunches))))))

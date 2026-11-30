@@ -781,7 +781,7 @@
         h("p", { class: "cert-brand" }, "ICELAND AERO AGENTS", h("span", null, "BIKF · BIRK · BIAR")),
         h("h1", null, "Training Record"),
         h("dl", { class: "transcript-who" },
-          h("dt", null, "Name"), h("dd", null, person.name),
+          h("dt", null, "Name"), h("dd", null, window.IAAPersonLink && profileId ? window.IAAPersonLink(h, profileId, person.name) : person.name),
           person.job ? [h("dt", null, "Job title"), h("dd", null, person.job)] : null,
           h("dt", null, "Stations"), h("dd", null, person.stations.length ? person.stations.join(", ") : "Not set"),
           h("dt", null, "Manual"), h("dd", null, "Operations Officer SOP Manual v" + T.manual),

@@ -183,7 +183,7 @@
     const noneYet = people.filter((p) => !items.some((c) => c.profile_id === p.id));
 
     const row = (c) => h("tr", null,
-      h("td", null, (byId[c.profile_id] || {}).full_name || (byId[c.profile_id] || {}).email),
+      h("td", null, window.IAAPersonLink ? window.IAAPersonLink(h, c.profile_id, (byId[c.profile_id] || {}).full_name || (byId[c.profile_id] || {}).email) : ((byId[c.profile_id] || {}).full_name || (byId[c.profile_id] || {}).email)),
       h("td", null, c.label || KIND_LABEL[c.kind], c.label ? h("span", { class: "sub" }, KIND_LABEL[c.kind]) : null),
       h("td", null, fmt(c.expires_on) || "–"),
       h("td", null, statusChip(h, c.expires_on)),

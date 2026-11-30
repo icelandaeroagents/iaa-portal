@@ -1225,6 +1225,7 @@
         h("td", null, station.node),
         h("td", null, active),
         h("td", null, save,
+          person.active ? h("a", { class: "btn btn-quiet btn-small", href: "#/hours/team/person/" + person.id, title: "Open their hours" }, "Hours ›") : null,
           window.IAAReminders && person.active && person.id !== state.profile.id ? window.IAAReminders.button(sectionCtx(), person) : null)
       );
     });
@@ -1629,6 +1630,14 @@
       node.style.setProperty(prop, raw.replace(/\s*!important\s*$/i, ""), important ? "important" : "");
     });
   }
+
+  // A person's name: for management, a link to their hours profile (Hours -> Team -> person).
+  // Everyone else sees the plain name. Used wherever the portal shows someone's name.
+  window.IAAPersonLink = function (hh, id, name) {
+    const label = name || "Former staff";
+    if (!id || !state.profile || state.profile.role !== "management") return label;
+    return (hh || h)("a", { class: "person-link", href: "#/hours/team/person/" + id, title: "Open " + label + "’s hours" }, label);
+  };
 
   function appendChildren(node, children) {
     children.forEach(function (child) {
