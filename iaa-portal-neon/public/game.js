@@ -20,7 +20,7 @@
     rows.forEach((r) => { if (!by[r.profile_id] || r.score > by[r.profile_id].score) by[r.profile_id] = r; });
     return Object.values(by).sort((a, b) => b.score - a.score || String(a.played_at).localeCompare(String(b.played_at)));
   }
-  const DAILY = ["word", "riddle"];
+  const DAILY = ["word", "riddle", "connections", "five"];
   // Daily games: points add up. Other games: each person's best score.
   function totalPerPerson(rows) {
     const by = {};
@@ -70,6 +70,12 @@
     if (score <= 0) { ctx.setStatus(status, "No score this time – have another go."); return; }
     const { error } = await saveScore(ctx, def.id, score);
     if (error) { ctx.setStatus(status, "Your score couldn’t be saved: " + error.message, true); return; }
+    if (DAILY.indexOf(def.id) !== -1) {
+      const n = (await myStreaks(ctx))[def.id] || 1;
+      ctx.setStatus(status, n > 1 ? `Saved. 🔥 ${n}-day streak – keep it going tomorrow!` : "Saved. 🔥 Day 1 of your streak – come back tomorrow.");
+      board.refresh();
+      return;
+    }
     const nb = score > board.best; board.best = Math.max(board.best, score);
     ctx.setStatus(status, nb ? `New personal best: ${Math.min(score, MAX_SCORE)}!` : `Score ${Math.min(score, MAX_SCORE)}. Your best is ${board.best}.`);
     board.refresh();
@@ -180,6 +186,12 @@
     { id: "world", icon: "🌍", title: "Where in the World?", blurb: "ICAO codes and the airports behind them – 60 seconds against the clock.", play: worldGame },
     { id: "word", icon: "🔤", title: "Daily Word", blurb: "Guess today’s five-letter aviation word in six tries. One go a day.", play: wordGame, daily: true },
     { id: "riddle", icon: "🧩", title: "Daily Riddle", blurb: "One aviation riddle a day – type the answer, three tries.", play: riddleGame, daily: true },
+    { id: "connections", icon: "🔗", title: "Daily Connections", blurb: "Sixteen aviation words, four hidden groups of four. Four mistakes allowed.", play: connectionsGame, daily: true },
+    { id: "five", icon: "🖐️", title: "Daily Five", blurb: "Five aviation questions a day – the same five for everyone.", play: fiveGame, daily: true },
+    { id: "jet", icon: "🛩️", title: "Name That Jet", blurb: "ICAO type codes, makers and countries of the jets we handle – 60 seconds.", play: jetGame },
+    { id: "codes", icon: "🏷️", title: "Code Breaker", blurb: "KEF or BIKF? IATA and ICAO codes and ICAO prefixes – 60 seconds.", play: codesGame },
+    { id: "metar", icon: "🌦️", title: "METAR Decoder", blurb: "Read a fresh BIRK, BIKF or BIAR weather report each question – 90 seconds.", play: metarGame },
+    { id: "higher", icon: "↕️", title: "Higher or Lower", blurb: "Which airport is further from Reykjavík – or further north? 60 seconds.", play: higherGame },
     { id: "airside", icon: "🚐", title: "Airside Driver", blurb: "Deliver around the apron: 30 km/h, stop at hold lines, give way to aircraft.", play: airsideGame },
     { id: "pushback", icon: "🚜", title: "Pushback Pro", blurb: "Push five jets back onto the taxiway – line up, and mind the wingtips.", play: pushbackGame }
   ];
@@ -196,13 +208,14 @@
     const { h, fill, pageHead } = ctx;
     const me = ctx.state.profile.id;
     const bests = {};
+    let streaks = {};
     const cards = h("div", { class: "game-hub" });
     function draw() {
       cards.replaceChildren(...GAMES.map((d) => h("a", { class: "panel game-card", href: "#/game/" + d.id },
         h("span", { class: "game-card-icon", "aria-hidden": "true" }, d.icon),
         h("span", { class: "game-card-text" },
           h("b", null, d.title), h("span", { class: "sub" }, d.blurb),
-          h("span", { class: "game-card-best" }, d.daily ? "New every day" : bests[d.id] ? `Your best: ${bests[d.id]}` : "Not played yet")),
+          h("span", { class: "game-card-best" + (d.daily && streaks[d.id] ? " is-streak" : "") }, d.daily ? (streaks[d.id] ? `🔥 ${streaks[d.id]}-day streak` : "New every day") : bests[d.id] ? `Your best: ${bests[d.id]}` : "Not played yet")),
         h("span", { class: "btn btn-small" }, "Play"))));
     }
     draw();
@@ -212,6 +225,7 @@
     const r = await ctx.db.from("game_scores").select("game, score").eq("profile_id", me).order("score", { ascending: false }).limit(500);
     if (!r.error) {
       (r.data || []).forEach((x) => { const k = x.game || "flight"; if (DAILY.indexOf(k) !== -1) return; if (!bests[k] || x.score > bests[k]) bests[k] = x.score; });
+      streaks = await myStreaks(ctx);
       draw();
     }
     // Monthly champion: the leader of each game this month, and whoever leads the most games.
@@ -865,7 +879,7 @@
         h("div", { class: "quiz-top" },
           h("div", { class: "quiz-time" }, h("i", { style: null })), h("span", { class: "quiz-time-left" }, Math.ceil(left) + " s"),
           h("span", { class: "quiz-score" }, `${score}`), streak > 1 ? h("span", { class: "quiz-streak" }, `🔥 ${streak}`) : null),
-        h("p", { class: "quiz-prompt" }, q.prompt), q.sub ? h("p", { class: "quiz-sub" }, q.sub) : null,
+        h("p", { class: "quiz-prompt" + (q.cls ? " " + q.cls : "") }, q.prompt), q.sub ? h("p", { class: "quiz-sub" }, q.sub) : null,
         h("div", { class: "quiz-opts" }, q.options.map((o, i) => h("button", { class: "opt quiz-opt", type: "button", onclick: () => answer(i) },
           h("span", { class: "opt-key" }, String(i + 1)), h("span", null, o)))));
       const bar = area.querySelector(".quiz-time i"); if (bar) bar.style.width = Math.max(0, left / seconds * 100) + "%";
@@ -1155,6 +1169,383 @@
       }
       draw();
     })();
+  }
+
+  // ==================================================================
+  // Content for the new games (December 2026)
+  // ==================================================================
+  // Daily Connections: each group is a category and 5–8 words. Every word
+  // belongs to one group only, so a puzzle never has two right answers.
+  const CONN_GROUPS = [
+    { c: "Phonetic alphabet", w: ["ALFA", "BRAVO", "CHARLIE", "ECHO", "FOXTROT", "HOTEL", "KILO", "OSCAR", "ROMEO", "SIERRA", "TANGO", "UNIFORM", "VICTOR", "WHISKEY", "YANKEE", "ZULU"] },
+    { c: "Types of cloud", w: ["CUMULUS", "STRATUS", "CIRRUS", "CUMULONIMBUS", "ALTOSTRATUS", "NIMBOSTRATUS", "CIRROSTRATUS", "STRATOCUMULUS"] },
+    { c: "Ground equipment", w: ["GPU", "TUG", "TOWBAR", "CHOCKS", "CONES", "BOWSER", "AIRSTAIRS"] },
+    { c: "Business jet makers", w: ["GULFSTREAM", "DASSAULT", "EMBRAER", "BOMBARDIER", "PILATUS", "CESSNA"] },
+    { c: "Parts of a wing", w: ["FLAP", "SLAT", "SPOILER", "WINGLET", "AILERON"] },
+    { c: "On the radio", w: ["ROGER", "WILCO", "AFFIRM", "STANDBY", "NEGATIVE"] },
+    { c: "Words in a weather forecast", w: ["CAVOK", "NOSIG", "TEMPO", "BECMG"] },
+    { c: "Icelandic airports", w: ["AKUREYRI", "EGILSSTAÐIR", "ÍSAFJÖRÐUR", "VESTMANNAEYJAR", "HÚSAVÍK", "KEFLAVÍK"] },
+    { c: "Phases of flight", w: ["TAXI", "TAKEOFF", "CLIMB", "CRUISE", "DESCENT", "APPROACH"] },
+    { c: "Lights on an aircraft", w: ["BEACON", "STROBE", "LOGO LIGHT", "NAV LIGHT", "LANDING LIGHT"] },
+    { c: "In the cockpit", w: ["YOKE", "THROTTLE", "ALTIMETER", "TRANSPONDER", "AUTOPILOT", "COMPASS"] },
+    { c: "Parts of a jet engine", w: ["FAN", "COMPRESSOR", "COMBUSTOR", "TURBINE", "NOZZLE"] },
+    { c: "Keep clear when engines run", w: ["INTAKE", "EXHAUST", "PROPELLER", "JET BLAST"] },
+    { c: "Places at an airport", w: ["APRON", "RUNWAY", "TAXIWAY", "HANGAR", "TERMINAL"] },
+    { c: "Aviation units", w: ["KNOT", "FOOT", "HECTOPASCAL", "MACH", "NAUTICAL MILE"] },
+    { c: "Famous aircraft", w: ["CONCORDE", "DREAMLINER", "SPITFIRE", "HERCULES", "JUMBO"] },
+    { c: "Weather hazards", w: ["ICING", "TURBULENCE", "WINDSHEAR", "FOG", "HAIL"] },
+    { c: "Icelandic volcanoes", w: ["HEKLA", "KATLA", "EYJAFJALLAJÖKULL", "GRÍMSVÖTN", "ASKJA"] },
+    { c: "Emergency words", w: ["MAYDAY", "PAN-PAN", "SQUAWK 7700", "EVACUATE"] },
+    { c: "Jobs at an airport", w: ["MARSHALLER", "DISPATCHER", "CONTROLLER", "FUELLER", "LOADMASTER"] }
+  ];
+
+  // Daily Five: q = question, o = options with the right answer FIRST (shuffled on screen), e = why.
+  const FIVE = [
+    { q: "What does “WILCO” mean on the radio?", o: ["Will comply", "Wait", "Received, but can’t comply", "Say again"], e: "WILCO: I have received your message and will comply." },
+    { q: "In a METAR, what does CAVOK mean?", o: ["Visibility 10 km or more, no cloud below 5,000 ft and no significant weather", "Cloud and visibility unknown", "Cancel all visual approaches", "Calm wind, visibility OK"], e: "CAVOK: Ceiling And Visibility OK." },
+    { q: "What does the red flashing beacon on an aircraft tell you?", o: ["Engines are starting or running – stay clear", "The aircraft is ready for boarding", "The aircraft has been refuelled", "The brakes are off"], e: "Beacon on means an engine is about to start or running." },
+    { q: "Which ICAO prefix do Icelandic airports use?", o: ["BI", "IC", "IS", "EI"], e: "BI – as in BIRK, BIKF and BIAR. EI is Ireland." },
+    { q: "Squawk 7700 means…", o: ["A general emergency", "Radio failure", "Unlawful interference (hijack)", "VFR flight"], e: "7700 emergency, 7600 radio failure, 7500 unlawful interference." },
+    { q: "Squawk 7600 means…", o: ["Radio failure", "A general emergency", "Unlawful interference (hijack)", "Low on fuel"], e: "7600 is radio failure." },
+    { q: "What is “Zulu” time?", o: ["UTC", "Local time in Iceland in summer", "The time the flight departs", "Time in the destination country"], e: "Zulu is UTC – the time used in flight plans and METARs." },
+    { q: "How does Iceland’s time compare with UTC?", o: ["The same all year (UTC+0)", "UTC+1 in summer", "UTC−1 all year", "UTC+1 all year"], e: "Iceland stays on UTC+0 all year, with no summer time." },
+    { q: "What does FOD stand for?", o: ["Foreign object debris", "Flight operations department", "Fuel on demand", "First officer duty"], e: "FOD – loose items on the apron that can be sucked into engines or burst tyres." },
+    { q: "Chocks are…", o: ["First on, last off", "Last on, first off", "Only needed in wind", "Removed before the crew arrive"], e: "Chocks go in as soon as the aircraft stops and come out last." },
+    { q: "What does GPU stand for?", o: ["Ground power unit", "General purpose unit", "Gas pressure unit", "Ground pushback unit"], e: "The GPU powers the aircraft on stand." },
+    { q: "What does APU stand for?", o: ["Auxiliary power unit", "Aircraft pressure unit", "Automatic pilot unit", "Air pump unit"], e: "The APU is the aircraft’s own small engine for power and air on the ground." },
+    { q: "What does AOG mean?", o: ["Aircraft on ground – it can’t fly until fixed", "Arrival on gate", "All operations go", "Airport operations group"], e: "AOG: grounded and waiting for parts or repair – urgent." },
+    { q: "Which wingtip has the green navigation light?", o: ["The right (starboard) wingtip", "The left (port) wingtip", "Both wingtips", "Neither – it’s on the tail"], e: "Green right, red left. White on the tail." },
+    { q: "What does “PAN-PAN” mean?", o: ["Urgency – help needed, but no immediate danger", "Distress – grave and immediate danger", "Ready for pushback", "Radio check"], e: "PAN-PAN is urgency. MAYDAY is distress." },
+    { q: "In a METAR, “BKN” cloud means…", o: ["Broken – 5 to 7 eighths of the sky", "Overcast – all of the sky", "Few – 1 to 2 eighths", "Scattered – 3 to 4 eighths"], e: "FEW 1–2, SCT 3–4, BKN 5–7, OVC 8 eighths (oktas)." },
+    { q: "In a METAR, “M03/M06” means…", o: ["Temperature −3 °C, dew point −6 °C", "Wind 3 knots, gusting 6", "Visibility 300 m, cloud at 600 ft", "Temperature 3 °C, dew point 6 °C"], e: "M means minus." },
+    { q: "In a METAR, “Q0998” is…", o: ["The QNH: 998 hectopascals", "The runway in use", "The visibility in metres", "The wind direction"], e: "Q is the pressure (QNH) in hectopascals." },
+    { q: "In a METAR, “+SN” means…", o: ["Heavy snow", "Light snow", "Snow nearby", "Snow showers"], e: "+ heavy, − light, nothing moderate." },
+    { q: "In a METAR, “FZFG” means…", o: ["Freezing fog", "Fog lifting", "Frozen runway", "Fog nearby"], e: "FZ freezing, FG fog." },
+    { q: "What is CIQ?", o: ["Customs, immigration and quarantine", "Crew information and queries", "Cargo inspection queue", "Cabin interior quality"], e: "CIQ – the authorities passengers and crew clear when arriving or leaving." },
+    { q: "Which fuel does a jet or turboprop use?", o: ["Jet A-1", "AVGAS 100LL", "Diesel", "Unleaded petrol"], e: "Jet A-1 for turbines. AVGAS is for piston engines." },
+    { q: "Who decides whether an aircraft needs de-icing?", o: ["The aircraft’s crew (the commander)", "The ground handler", "Air traffic control", "The airport fire service"], e: "The commander decides – we arrange it." },
+    { q: "Where must spare lithium batteries and power banks be carried?", o: ["In cabin baggage only", "In checked baggage only", "In the cargo hold in a fireproof box", "Anywhere, if switched off"], e: "Spare lithium batteries and power banks go in the cabin, never in checked bags." },
+    { q: "What does Just Culture mean?", o: ["Honest mistakes aren’t punished, so people report freely – but recklessness isn’t accepted", "Nobody is ever responsible for anything", "Only management can report safety issues", "Every mistake leads to a warning"], e: "Report freely and honestly – that’s how we learn." },
+    { q: "What is the emergency number in Iceland?", o: ["112", "911", "999", "118"], e: "112 for police, fire and ambulance." },
+    { q: "Which country is Pilatus (maker of the PC-12 and PC-24) from?", o: ["Switzerland", "Germany", "Austria", "Sweden"], e: "Pilatus is based in Stans, Switzerland." },
+    { q: "Which country is Embraer (maker of the Phenom and Praetor) from?", o: ["Brazil", "Spain", "Portugal", "Argentina"], e: "Embraer is Brazilian." },
+    { q: "Which country is Dassault (maker of the Falcon jets) from?", o: ["France", "Italy", "Belgium", "Switzerland"], e: "Dassault Aviation is French." },
+    { q: "Which country is Bombardier (maker of the Global and Challenger) from?", o: ["Canada", "USA", "UK", "Germany"], e: "Bombardier is Canadian." },
+    { q: "What is the ICAO type code for the Embraer Phenom 300?", o: ["E55P", "E50P", "PH30", "EMB3"], e: "E55P is the Phenom 300. E50P is the Phenom 100." },
+    { q: "Which aircraft is known as the “Jumbo Jet”?", o: ["Boeing 747", "Airbus A380", "Boeing 777", "Airbus A340"], e: "The 747 was the original Jumbo." },
+    { q: "Which Icelandic volcano’s 2010 eruption closed much of Europe’s airspace?", o: ["Eyjafjallajökull", "Hekla", "Katla", "Grímsvötn"], e: "Eyjafjallajökull, April 2010." },
+    { q: "How long is one nautical mile?", o: ["1,852 metres", "1,609 metres", "1,000 metres", "2,000 metres"], e: "1 nautical mile = 1,852 m. A statute mile is 1,609 m." },
+    { q: "A knot is a speed of…", o: ["One nautical mile per hour", "One kilometre per hour", "One mile per minute", "One metre per second"], e: "Knots are nautical miles per hour." },
+    { q: "Flight level 350 is about…", o: ["35,000 feet", "3,500 feet", "350 metres", "35,000 metres"], e: "Flight levels are hundreds of feet on the standard pressure setting." },
+    { q: "What is the speed of sound called in aviation?", o: ["Mach 1", "Knot 1", "V1", "Vmax"], e: "Mach 1 – the speed of sound." },
+    { q: "What does V1 mean on take-off?", o: ["The speed after which the take-off can’t be safely stopped", "The speed when the nose lifts", "The best climb speed", "The landing speed"], e: "V1 is the decision speed. VR is rotate." },
+    { q: "Marshalling: wands crossed above the head means…", o: ["Stop", "Turn left", "Start engines", "Slow down"], e: "Crossed wands above the head: stop." },
+    { q: "Which side of an aircraft is “port”?", o: ["Left", "Right", "Front", "Back"], e: "Port is left (red light). Starboard is right (green)." },
+    { q: "What is a NOTAM?", o: ["A notice of changes or hazards at an airport or in the airspace", "A weather forecast", "A flight plan", "A passenger manifest"], e: "NOTAMs tell crews about runway closures, works, lights out and more." },
+    { q: "What does ETA stand for?", o: ["Estimated time of arrival", "Expected take-off area", "Engine temperature alarm", "Estimated taxi allowance"], e: "ETA – and ETD for departure." },
+    { q: "What does “pax” mean?", o: ["Passengers", "Pallets", "Packages", "Parking spaces"], e: "Pax – passengers." },
+    { q: "What does the ICAO prefix EG stand for?", o: ["United Kingdom", "Egypt", "Germany", "Greece"], e: "EG is the UK – EGLL Heathrow, EGGW Luton." },
+    { q: "What does the ICAO prefix LF stand for?", o: ["France", "Finland", "Luxembourg", "Faroe Islands"], e: "LF is France – LFPB Le Bourget, LFMN Nice." },
+    { q: "Airports in the USA mostly start with which ICAO letter?", o: ["K", "U", "A", "N"], e: "K in the lower 48 states – KTEB, KJFK." },
+    { q: "Airports in Canada start with which ICAO letter?", o: ["C", "K", "N", "Y"], e: "C – CYQX Gander, CYYZ Toronto." },
+    { q: "What does QNH give the pilot?", o: ["Altitude above sea level when set on the altimeter", "Height above the runway", "The wind speed", "The fuel on board"], e: "With QNH set, the altimeter reads altitude above mean sea level." }
+  ];
+
+  // Name That Jet: ICAO type code, name, maker.
+  const JETS = [
+    ["PC24", "Pilatus PC-24", "Pilatus"], ["PC12", "Pilatus PC-12", "Pilatus"],
+    ["E55P", "Embraer Phenom 300", "Embraer"], ["E50P", "Embraer Phenom 100", "Embraer"], ["E35L", "Embraer Legacy 600/650", "Embraer"],
+    ["C68A", "Cessna Citation Latitude", "Cessna"], ["C700", "Cessna Citation Longitude", "Cessna"], ["C750", "Cessna Citation X", "Cessna"],
+    ["C56X", "Cessna Citation Excel / XLS", "Cessna"], ["C680", "Cessna Citation Sovereign", "Cessna"], ["C510", "Cessna Citation Mustang", "Cessna"],
+    ["C25B", "Cessna Citation CJ3", "Cessna"], ["C25C", "Cessna Citation CJ4", "Cessna"],
+    ["GLEX", "Bombardier Global Express / 6000", "Bombardier"], ["GL7T", "Bombardier Global 7500", "Bombardier"],
+    ["CL35", "Bombardier Challenger 300/350", "Bombardier"], ["CL60", "Bombardier Challenger 604/605/650", "Bombardier"],
+    ["GLF4", "Gulfstream G450 / GIV", "Gulfstream"], ["GLF5", "Gulfstream G550 / GV", "Gulfstream"], ["GLF6", "Gulfstream G650", "Gulfstream"], ["G280", "Gulfstream G280", "Gulfstream"],
+    ["FA7X", "Dassault Falcon 7X", "Dassault"], ["FA8X", "Dassault Falcon 8X", "Dassault"], ["F900", "Dassault Falcon 900", "Dassault"], ["F2TH", "Dassault Falcon 2000", "Dassault"],
+    ["HDJT", "HondaJet", "Honda Aircraft"], ["BE20", "Beechcraft King Air 200", "Beechcraft"], ["B350", "Beechcraft King Air 350", "Beechcraft"],
+    ["DHC6", "de Havilland Canada Twin Otter", "de Havilland Canada"], ["DH8D", "De Havilland Dash 8-400", "de Havilland Canada"],
+    ["B38M", "Boeing 737 MAX 8", "Boeing"], ["A21N", "Airbus A321neo", "Airbus"]
+  ];
+  const MAKER_COUNTRY = { Pilatus: "Switzerland", Embraer: "Brazil", Cessna: "USA", Bombardier: "Canada", Gulfstream: "USA", Dassault: "France", Beechcraft: "USA", "de Havilland Canada": "Canada", Boeing: "USA" };
+
+  // Code Breaker: IATA codes for the airports in AIRPORTS (by ICAO code), and ICAO prefixes.
+  const IATA = { BIKF: "KEF", BIRK: "RKV", BIAR: "AEY", BIEG: "EGS", BIIS: "IFJ", BIVM: "VEY", BGBW: "UAK", BGSF: "SFJ", BGGH: "GOH", EKVG: "FAE",
+    EGLL: "LHR", EGGW: "LTN", EGLF: "FAB", EGKB: "BQH", EGSS: "STN", EGLC: "LCY", EGPH: "EDI", EGPF: "GLA", EGJJ: "JER", EIDW: "DUB", EINN: "SNN",
+    LFPB: "LBG", LFPG: "CDG", LFMN: "NCE", LFMD: "CEQ", LFLB: "CMF", LFKJ: "AJA", LSGG: "GVA", LSZH: "ZRH", LSGS: "SIR", LSZS: "SMV",
+    LIML: "LIN", LIRA: "CIA", LIPZ: "VCE", LIEO: "OLB", LEMD: "MAD", LEBL: "BCN", LEIB: "IBZ", LEPA: "PMI", LPPT: "LIS", LPFR: "FAO",
+    EDDM: "MUC", EDDF: "FRA", EDDB: "BER", EHAM: "AMS", EBBR: "BRU", LOWW: "VIE", LKPR: "PRG", EKCH: "CPH", ENGM: "OSL", ENSB: "LYR", ESSA: "ARN", EFHK: "HEL",
+    LMML: "MLA", LGAV: "ATH", LTFM: "IST", OMDB: "DXB", OMDW: "DWC", OTHH: "DOH", CYQX: "YQX", CYYT: "YYT", CYUL: "YUL", CYYZ: "YYZ",
+    KTEB: "TEB", KJFK: "JFK", KHPN: "HPN", KBED: "BED", KBOS: "BOS", KIAD: "IAD", KPBI: "PBI", KMIA: "MIA", KVNY: "VNY", KLAS: "LAS", KSFO: "SFO", KORD: "ORD", KASE: "ASE",
+    TNCM: "SXM", MYNN: "NAS", VHHH: "HKG", RJTT: "HND", WSSS: "SIN", FAOR: "JNB", SBGR: "GRU" };
+  const PREFIXES = [["BI", "Iceland"], ["BG", "Greenland"], ["EK", "Denmark"], ["EN", "Norway"], ["ES", "Sweden"], ["EF", "Finland"], ["EG", "United Kingdom"],
+    ["EI", "Ireland"], ["LF", "France"], ["LS", "Switzerland"], ["ED", "Germany"], ["EH", "Netherlands"], ["EB", "Belgium"], ["EL", "Luxembourg"], ["LE", "Spain"],
+    ["LP", "Portugal"], ["LI", "Italy"], ["LO", "Austria"], ["LK", "Czech Republic"], ["EP", "Poland"], ["LG", "Greece"], ["LT", "Turkey"], ["LM", "Malta"],
+    ["LH", "Hungary"], ["LD", "Croatia"], ["OM", "United Arab Emirates"], ["OT", "Qatar"], ["C", "Canada"], ["K", "USA"]];
+
+  // Higher or Lower: approximate positions (degrees) – answers are worked out from these.
+  const POS = { BIRK: [64.13, -21.94], BIKF: [63.99, -22.61], BIAR: [65.66, -18.07], BIEG: [65.28, -14.40], BGBW: [61.16, -45.43], BGSF: [67.01, -50.71],
+    BGGH: [64.19, -51.68], EKVG: [62.06, -7.28], EGLL: [51.47, -0.45], EGPH: [55.95, -3.37], EIDW: [53.42, -6.27], LFPB: [48.97, 2.44], LFMN: [43.66, 7.22],
+    LSGG: [46.24, 6.11], LSZH: [47.46, 8.55], LIRA: [41.80, 12.59], LEMD: [40.47, -3.56], LEBL: [41.30, 2.08], LPPT: [38.78, -9.14], EDDM: [48.35, 11.79],
+    EDDF: [50.03, 8.57], EHAM: [52.31, 4.76], LOWW: [48.11, 16.57], EKCH: [55.62, 12.65], ENGM: [60.19, 11.10], ENSB: [78.25, 15.47], ESSA: [59.65, 17.92],
+    EFHK: [60.32, 24.96], LMML: [35.86, 14.48], LGAV: [37.94, 23.94], LTFM: [41.26, 28.74], OMDB: [25.25, 55.36], OTHH: [25.27, 51.61], CYQX: [48.94, -54.57],
+    CYUL: [45.47, -73.74], CYYZ: [43.68, -79.63], KTEB: [40.85, -74.06], KBOS: [42.36, -71.01], KIAD: [38.94, -77.46], KPBI: [26.68, -80.10], KVNY: [34.21, -118.49],
+    KLAS: [36.08, -115.15], KSFO: [37.62, -122.38], KORD: [41.98, -87.90], KASE: [39.22, -106.87], TNCM: [18.04, -63.11], VHHH: [22.31, 113.92], RJTT: [35.55, 139.78],
+    WSSS: [1.36, 103.99], FAOR: [-26.14, 28.24], SBGR: [-23.44, -46.47] };
+
+  // ==================================================================
+  // Shared: a repeatable shuffle for daily puzzles (the same for everyone each day)
+  // ==================================================================
+  function seeded(seed) { let a = seed >>> 0; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  function seededShuffle(a, rnd) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+  // Streaks: days in a row each daily game has been played, ending today or yesterday.
+  async function myStreaks(ctx) {
+    const r = await ctx.db.from("game_scores").select("game, played_on").eq("profile_id", ctx.state.profile.id).order("played_at", { ascending: false }).limit(5000);
+    const out = {};
+    if (r.error) return out;
+    const by = {};
+    (r.data || []).forEach((x) => { if (DAILY.indexOf(x.game) !== -1 && x.played_on) (by[x.game] = by[x.game] || new Set()).add(String(x.played_on).slice(0, 10)); });
+    const prev = (d) => { const t = new Date(d + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() - 1); return t.toISOString().slice(0, 10); };
+    const today = todayIceland();
+    DAILY.forEach((g) => { const s = by[g]; if (!s) return; let d = s.has(today) ? today : prev(today), n = 0; while (s.has(d)) { n++; d = prev(d); } if (n) out[g] = n; });
+    return out;
+  }
+
+  // ==================================================================
+  // 11. Daily Connections – four hidden groups of four
+  // ==================================================================
+  function connectionsPuzzle() {
+    const rnd = seeded(dayNumber() * 2654435761 + 17);
+    const groups = seededShuffle(CONN_GROUPS, rnd).slice(0, 4).map((g) => ({ c: g.c, w: seededShuffle(g.w, rnd).slice(0, 4) }));
+    const tiles = seededShuffle([].concat.apply([], groups.map((g) => g.w)), rnd);
+    return { groups, tiles };
+  }
+  function connectionsGame(main, ctx, def) {
+    const { h } = ctx;
+    const P = connectionsPuzzle(), key = "iaa-conn1-" + todayIceland() + "-" + ctx.state.profile.id;
+    const area = h("div", { class: "quiz-game conn-game" });
+    const { board, status } = shell(main, ctx, def, "Find four groups of four. Pick four words that belong together, then Submit. Four mistakes allowed. 10 points a group, plus 5 for each mistake you didn’t make.", area, null);
+    stopCurrent = null;
+    let st = store(key) || { found: [], mistakes: 0, tried: [] }, sel = [], over = false, order = P.tiles.slice();
+    const groupOf = (w) => P.groups.findIndex((g) => g.w.indexOf(w) !== -1);
+    const isDone = () => st.found.length === 4 || st.mistakes >= 4;
+    const points = () => Math.max(1, st.found.length * 10 + (st.found.length === 4 ? (4 - st.mistakes) * 5 : 0));
+    const bar = (gi) => h("div", { class: "conn-found conn-c" + gi }, h("b", null, P.groups[gi].c), h("span", null, P.groups[gi].w.join(" · ")));
+    function draw(note) {
+      const left = order.filter((w) => st.found.indexOf(groupOf(w)) === -1);
+      const reveal = over ? [0, 1, 2, 3].filter((gi) => st.found.indexOf(gi) === -1) : [];
+      put(area,
+        st.found.map(bar), reveal.map(bar),
+        !over ? h("div", { class: "conn-grid" }, left.map((w) => h("button", { type: "button", class: "conn-tile" + (sel.indexOf(w) !== -1 ? " is-sel" : ""), "aria-pressed": String(sel.indexOf(w) !== -1), onclick: () => toggle(w) }, w))) : null,
+        !over ? h("div", { class: "conn-bar" },
+          h("span", { class: "conn-dots" }, "Mistakes left ", [0, 1, 2, 3].map((i) => h("i", { class: i < 4 - st.mistakes ? "is-on" : null, "aria-hidden": "true" })), h("span", { class: "visually-hidden" }, String(4 - st.mistakes))),
+          h("div", { class: "row row-tight" },
+            h("button", { class: "btn btn-quiet btn-small", type: "button", onclick: () => { order = shuffle(order); draw(); } }, "Shuffle"),
+            h("button", { class: "btn btn-quiet btn-small", type: "button", disabled: sel.length ? null : true, onclick: () => { sel = []; draw(); } }, "Deselect"),
+            h("button", { class: "btn btn-small", type: "button", disabled: sel.length === 4 ? null : true, onclick: submit }, "Submit"))) : null,
+        note ? h("p", { class: over ? "word-msg" : "fineprint conn-note" }, note) : null);
+    }
+    function toggle(w) { if (over) return; if (sel.indexOf(w) !== -1) sel = sel.filter((x) => x !== w); else if (sel.length < 4) sel.push(w); draw(); }
+    function submit() {
+      if (sel.length !== 4 || over) return;
+      const sig = sel.slice().sort().join("|");
+      if (st.tried.indexOf(sig) !== -1) { draw("You’ve already tried those four."); return; }
+      st.tried.push(sig);
+      const counts = [0, 0, 0, 0]; sel.forEach((w) => counts[groupOf(w)]++);
+      const gi = counts.indexOf(4);
+      let note;
+      if (gi !== -1) { st.found.push(gi); sel = []; note = "Correct – " + P.groups[gi].c + "."; }
+      else { st.mistakes++; note = counts.indexOf(3) !== -1 ? "One away…" : "Not a group – try again."; }
+      store(key, st);
+      if (isDone()) end(); else draw(note);
+    }
+    function end() {
+      over = true; const pts = points();
+      draw((st.found.length === 4 ? `Solved with ${st.mistakes} ${st.mistakes === 1 ? "mistake" : "mistakes"}! ` : "Out of mistakes – here are the groups. ") + `+${pts} ${pts === 1 ? "point" : "points"}. A new puzzle in ${untilTomorrow()}.`);
+      finish(ctx, def, board, status, pts);
+    }
+    (async function () {
+      const prev = await playedToday(ctx, def.id);
+      if (prev !== null) { over = true; draw(`You’ve played today’s Connections (${prev} ${prev === 1 ? "point" : "points"}). A new puzzle in ${untilTomorrow()}.`); return; }
+      if (isDone()) { end(); return; }       // finished but not saved (e.g. offline): save now
+      draw();
+    })();
+  }
+
+  // ==================================================================
+  // 12. Daily Five – five questions a day
+  // ==================================================================
+  function fivePuzzle() {
+    // A fixed mixed order of the question bank; each day takes the next five, so
+    // nothing repeats until the whole bank has been used.
+    const perm = seededShuffle(FIVE.map((f, i) => i), seeded(48611));
+    const rnd = seeded(dayNumber() * 40503 + 99), n = dayNumber() * 5;
+    return [0, 1, 2, 3, 4].map((k) => { const f = FIVE[perm[(n + k) % perm.length]]; const opts = seededShuffle(f.o, rnd); return { q: f.q, e: f.e, opts, answer: opts.indexOf(f.o[0]) }; });
+  }
+  function fiveGame(main, ctx, def) {
+    const { h } = ctx;
+    const Q = fivePuzzle(), key = "iaa-five1-" + todayIceland() + "-" + ctx.state.profile.id;
+    const area = h("div", { class: "quiz-game five-game" });
+    const { board, status } = shell(main, ctx, def, "Five aviation questions a day – the same five for everyone. 10 points for each right answer.", area, null);
+    stopCurrent = null;
+    let answers = store(key) || [], over = false, showing = null;
+    const right = () => answers.filter((a, i) => a === Q[i].answer).length;
+    const points = () => Math.max(1, right() * 10);
+    function draw(note) {
+      const i = showing !== null ? showing : answers.length;
+      if (over || i >= 5) {
+        put(area,
+          answers.length >= 5 ? h("p", { class: "quiz-prompt" }, `${right()} out of 5`) : null,
+          answers.length >= 5 ? h("ol", { class: "five-review" }, Q.map((q, k) => h("li", { class: answers[k] === q.answer ? "is-right" : "is-wrong" },
+            h("b", null, q.q), " ", h("span", null, q.opts[q.answer] + "."), h("span", { class: "sub" }, q.e)))) : null,
+          note ? h("p", { class: "word-msg" }, note) : null);
+        return;
+      }
+      const q = Q[i], picked = answers[i];
+      put(area,
+        h("div", { class: "quiz-top" }, h("span", { class: "quiz-score" }, `Question ${i + 1} of 5`)),
+        h("p", { class: "quiz-prompt five-q" }, q.q),
+        h("div", { class: "quiz-opts" }, q.opts.map((o, k) => h("button", {
+          class: "opt quiz-opt" + (picked !== undefined ? (k === q.answer ? " is-right" : k === picked ? " is-wrong" : "") : ""),
+          type: "button", disabled: picked !== undefined ? true : null, onclick: () => choose(k) }, h("span", { class: "opt-key" }, String(k + 1)), h("span", null, o)))),
+        picked !== undefined ? h("p", { class: "five-why" }, (picked === q.answer ? "Right. " : "Not quite. ") + q.e) : null,
+        picked !== undefined ? h("button", { class: "btn", type: "button", onclick: next }, i < 4 ? "Next question" : "See your score") : null);
+    }
+    function choose(k) { if (over || showing !== null) return; showing = answers.length; answers.push(k); store(key, answers); draw(); }
+    function next() { showing = null; if (answers.length >= 5) end(); else draw(); }
+    function end() { over = true; const p = points(); draw(`+${p} ${p === 1 ? "point" : "points"}. Five new questions in ${untilTomorrow()}.`); finish(ctx, def, board, status, p); }
+    (async function () {
+      const prev = await playedToday(ctx, def.id);
+      if (prev !== null) { over = true; draw(`You’ve played today’s Daily Five (${prev} ${prev === 1 ? "point" : "points"}). Five new questions in ${untilTomorrow()}.`); return; }
+      if (answers.length >= 5) { end(); return; }
+      draw();
+    })();
+  }
+
+  // ==================================================================
+  // 13. Name That Jet
+  // ==================================================================
+  function stripMaker(name) { return name.replace(/^(Pilatus|Embraer|Cessna|Bombardier|Gulfstream|Dassault|Beechcraft|Boeing|Airbus|de Havilland Canada|De Havilland) /, ""); }
+  function jetGame(main, ctx, def) {
+    quizRound(main, ctx, def, "The aircraft we handle: ICAO type codes, makers and where they’re built.", function () {
+      const pick = pickOne(JETS), t = Math.random();
+      const others = () => { const same = shuffle(JETS.filter((j) => j !== pick && j[2] === pick[2])); const rest = shuffle(JETS.filter((j) => j[2] !== pick[2])); return same.slice(0, 2).concat(rest).slice(0, 3); };
+      if (t < 0.4) { const list = shuffle([pick].concat(others())); return { prompt: pick[0], sub: "Which aircraft has this ICAO type code?", options: list.map((j) => j[1]), answer: list.indexOf(pick), cls: "is-code" }; }
+      if (t < 0.75) { const list = shuffle([pick].concat(others())); return { prompt: pick[1], sub: "What is its ICAO type code?", options: list.map((j) => j[0]), answer: list.indexOf(pick) }; }
+      if (t < 0.9 || !MAKER_COUNTRY[pick[2]]) {
+        const makers = shuffle(Array.from(new Set(JETS.map((j) => j[2]))).filter((m) => m !== pick[2])).slice(0, 3);
+        const list = shuffle([pick[2]].concat(makers));
+        return { prompt: stripMaker(pick[1]), sub: "Who makes it?", options: list, answer: list.indexOf(pick[2]) };
+      }
+      const c = MAKER_COUNTRY[pick[2]];
+      const list = shuffle([c].concat(shuffle(["Switzerland", "Brazil", "USA", "Canada", "France", "Germany", "UK", "Italy", "Sweden", "Japan"].filter((x) => x !== c)).slice(0, 3)));
+      return { prompt: pick[2], sub: "Which country is this maker from?", options: list, answer: list.indexOf(c) };
+    }, 60);
+  }
+
+  // ==================================================================
+  // 14. Code Breaker – IATA ↔ ICAO, and ICAO prefixes
+  // ==================================================================
+  function codesGame(main, ctx, def) {
+    const withIata = AIRPORTS.filter((a) => IATA[a[0]]);
+    const pool3 = (pick) => shuffle(withIata.filter((a) => a !== pick && a[0][0] === pick[0][0])).slice(0, 2).concat(shuffle(withIata.filter((a) => a[0][0] !== pick[0][0]))).slice(0, 3);
+    quizRound(main, ctx, def, "Customers write KEF, we write BIKF. Match IATA and ICAO codes, and ICAO prefixes to their countries.", function () {
+      const t = Math.random();
+      if (t < 0.35) { const pick = pickOne(withIata), list = shuffle([pick].concat(pool3(pick)));
+        return { prompt: IATA[pick[0]], sub: `IATA code for ${pick[1]} – what is its ICAO code?`, options: list.map((a) => a[0]), answer: list.indexOf(pick), cls: "is-code" }; }
+      if (t < 0.7) { const pick = pickOne(withIata), list = shuffle([pick].concat(pool3(pick)));
+        return { prompt: pick[0], sub: "ICAO code – what is its IATA code?", options: list.map((a) => IATA[a[0]]), answer: list.indexOf(pick), cls: "is-code" }; }
+      const pick = pickOne(PREFIXES), list = shuffle([pick].concat(shuffle(PREFIXES.filter((p) => p !== pick)).slice(0, 3)));
+      return { prompt: pick[0] + "_".repeat(4 - pick[0].length), sub: "Airports with this ICAO prefix are in…", options: list.map((p) => p[1]), answer: list.indexOf(pick), cls: "is-code" };
+    }, 60);
+  }
+
+  // ==================================================================
+  // 15. METAR Decoder – a new report every question
+  // ==================================================================
+  const WX = { "-SN": "Light snow", "SN": "Moderate snow", "+SN": "Heavy snow", "SHSN": "Snow showers", "-SHSN": "Light snow showers", "BLSN": "Blowing snow",
+    "-FZDZ": "Light freezing drizzle", "FZDZ": "Freezing drizzle", "FZFG": "Freezing fog", "FG": "Fog", "BR": "Mist", "-RA": "Light rain", "RA": "Moderate rain",
+    "+RA": "Heavy rain", "SHRA": "Rain showers", "-SHRA": "Light rain showers", "DZ": "Drizzle", "-DZ": "Light drizzle" };
+  function makeMetar() {
+    const st = pickOne(["BIRK", "BIKF", "BIAR"]), ri = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+    const temp = ri(-12, 12), dew = temp - ri(0, 4), qnh = ri(965, 1035);
+    let dir = ri(1, 36) * 10, spd = ri(3, 32), gust = spd >= 10 && Math.random() < 0.4 ? spd + ri(8, 20) : null;
+    if (Math.random() < 0.07) { dir = 0; spd = 0; gust = null; }
+    const cold = temp <= 1, r = Math.random();
+    let vis, wx = null;
+    if (r < 0.5) { vis = 9999; if (Math.random() < 0.4) wx = cold ? pickOne(["-SN", "-SHSN"]) : pickOne(["-RA", "-SHRA"]); }
+    else if (r < 0.75) { vis = pickOne([5000, 6000, 8000]); wx = cold ? pickOne(["-SN", "SN", "SHSN", "-FZDZ"]) : pickOne(["-RA", "RA", "SHRA", "-DZ"]); }
+    else if (r < 0.92) { vis = pickOne([1500, 2000, 3000, 4000]); wx = cold ? pickOne(["SN", "+SN", "BLSN", "FZDZ"]) : pickOne(["RA", "+RA", "BR", "DZ"]); }
+    else { vis = pickOne([200, 300, 500, 800]); wx = cold && temp < 0 ? "FZFG" : "FG"; }
+    const cavok = vis === 9999 && !wx && Math.random() < 0.35;
+    const clouds = [];
+    if (!cavok) {
+      const COV = ["FEW", "SCT", "BKN", "OVC"];
+      let base = vis < 1000 ? ri(1, 3) : ri(4, 25), ci = vis < 1000 ? 3 : ri(0, 2), n = ri(1, 3);
+      for (let i = 0; i < n; i++) { clouds.push([COV[ci], base]); if (ci === 3) break; base += ri(5, 20); ci = Math.min(3, ci + ri(0, 1)); }
+    }
+    const tt = (x) => (x < 0 ? "M" : "") + String(Math.abs(x)).padStart(2, "0");
+    const wind = spd === 0 ? "00000KT" : String(dir).padStart(3, "0") + String(spd).padStart(2, "0") + (gust ? "G" + gust : "") + "KT";
+    const sky = cavok ? "CAVOK" : [String(vis).padStart(4, "0"), wx, clouds.map((c) => c[0] + String(c[1]).padStart(3, "0")).join(" ")].filter(Boolean).join(" ");
+    const now = new Date();
+    const text = `METAR ${st} ${String(now.getUTCDate()).padStart(2, "0")}${String(ri(0, 23)).padStart(2, "0")}00Z ${wind} ${sky} ${tt(temp)}/${tt(dew)} Q${String(qnh).padStart(4, "0")}`;
+    return { text, dir, spd, gust, vis, wx, clouds, cavok, temp, dew, qnh };
+  }
+  function metarGame(main, ctx, def) {
+    const ft = (hundreds) => (hundreds * 100).toLocaleString("en-GB") + " ft";
+    const visText = (v) => v === 9999 ? "10 km or more" : v >= 5000 ? (v / 1000) + " km" : v.toLocaleString("en-GB") + " m";
+    const deg = (d) => { d = ((d % 360) + 360) % 360; return String(d === 0 ? 360 : d).padStart(3, "0") + "°"; };
+    const temp = (c) => (c < 0 ? "−" : "") + Math.abs(c) + " °C";
+    const uniq = (right, wrongs) => { const out = []; wrongs.forEach((w) => { if (w !== right && out.indexOf(w) === -1) out.push(w); }); return out.slice(0, 3); };
+    quizRound(main, ctx, def, "A new METAR for BIRK, BIKF or BIAR every question – read it and answer.", function () {
+      const m = makeMetar(), Q = [];
+      if (m.spd > 0) {
+        Q.push(() => ({ sub: "Where is the wind coming from?", right: deg(m.dir), wrongs: [deg(m.dir + 180), deg(m.dir + 90), deg(m.dir - 90), deg(m.dir + 40)] }));
+        Q.push(() => ({ sub: "What is the wind speed?", right: m.spd + " kt", wrongs: [(m.spd + 5) + " kt", Math.max(1, m.spd - 4) + " kt", (m.spd * 2) + " kt", (m.spd + 10) + " kt"] }));
+      } else Q.push(() => ({ sub: "What is the wind?", right: "Calm", wrongs: ["From 360° at 10 kt", "Variable at 5 kt", "Not reported"] }));
+      if (m.gust) Q.push(() => ({ sub: "What are the highest gusts?", right: m.gust + " kt", wrongs: [m.spd + " kt", (m.gust + 10) + " kt", (m.gust - 5) + " kt", (m.spd + 2) + " kt"] }));
+      if (!m.cavok) Q.push(() => ({ sub: "What is the visibility?", right: visText(m.vis), wrongs: shuffle([9999, 8000, 5000, 3000, 1500, 800, 300].filter((v) => v !== m.vis)).map(visText) }));
+      if (m.wx) Q.push(() => ({ sub: "What weather is reported?", right: WX[m.wx], wrongs: shuffle(Object.keys(WX).filter((k) => k !== m.wx)).map((k) => WX[k]) }));
+      if (m.clouds.length) {
+        const low = m.clouds[0][1];
+        Q.push(() => ({ sub: "How high is the base of the lowest cloud?", right: ft(low), wrongs: [ft(low * 10), ft(Math.max(1, Math.round(low / 2))), ft(low + 10), ft(low + 5)] }));
+        const ceil = m.clouds.find((c) => c[0] === "BKN" || c[0] === "OVC");
+        Q.push(() => ({ sub: "What is the ceiling (lowest broken or overcast cloud)?", right: ceil ? ft(ceil[1]) : "No ceiling", wrongs: (ceil ? ["No ceiling", ft(ceil[1] * 10), ft(ceil[1] + 10)] : []).concat(m.clouds.map((c) => ft(c[1])), [ft(low + 15), ft(low * 10)]) }));
+      }
+      Q.push(() => ({ sub: "What is the temperature?", right: temp(m.temp), wrongs: [temp(-m.temp), temp(m.dew), temp(m.temp + 3), temp(m.temp - 5)] }));
+      Q.push(() => ({ sub: "What is the QNH?", right: m.qnh + " hPa", wrongs: [(m.qnh + 10) + " hPa", (m.qnh - 10) + " hPa", (m.qnh + 1) + " hPa", (m.qnh - 20) + " hPa"] }));
+      if (m.cavok) Q.push(() => ({ sub: "What does CAVOK mean here?", right: "Visibility 10 km+, no cloud below 5,000 ft, no significant weather",
+        wrongs: ["Cloud and visibility unknown", "Calm wind, visibility OK", "Clear skies but low visibility"] }));
+      const q = pickOne(Q)(), list = shuffle([q.right].concat(uniq(q.right, q.wrongs)));
+      return { prompt: m.text, sub: q.sub, options: list, answer: list.indexOf(q.right), cls: "is-metar" };
+    }, 90);
+  }
+
+  // ==================================================================
+  // 16. Higher or Lower – further from Reykjavík, or further north?
+  // ==================================================================
+  function kmBetween(a, b) {
+    const R = 6371, r = Math.PI / 180, dLat = (b[0] - a[0]) * r, dLon = (b[1] - a[1]) * r;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(x));
+  }
+  function higherGame(main, ctx, def) {
+    const codes = Object.keys(POS).filter((c) => c !== "BIRK");
+    const label = (c) => { const a = AIRPORTS.find((x) => x[0] === c); return (a ? a[1] : c) + " (" + c + ")"; };
+    quizRound(main, ctx, def, "Two airports – which is further from Reykjavík, or further north? Worked out from where they are. Keys 1 and 2.", function () {
+      for (let tries = 0; tries < 200; tries++) {
+        const a = pickOne(codes), b = pickOne(codes);
+        if (a === b) continue;
+        if (Math.random() < 0.65) {
+          const da = kmBetween(POS.BIRK, POS[a]), db = kmBetween(POS.BIRK, POS[b]);
+          if (Math.abs(da - db) / Math.max(da, db) < 0.15) continue;      // only clearly different pairs
+          return { prompt: "Which is further from Reykjavík?", sub: null, options: [label(a), label(b)], answer: da > db ? 0 : 1 };
+        }
+        if (Math.abs(POS[a][0] - POS[b][0]) < 2.5) continue;
+        return { prompt: "Which is further north?", sub: null, options: [label(a), label(b)], answer: POS[a][0] > POS[b][0] ? 0 : 1 };
+      }
+      return { prompt: "Which is further from Reykjavík?", sub: null, options: [label("EGLL"), label("KSFO")], answer: 1 };
+    }, 60);
   }
 
   // ==================================================================
