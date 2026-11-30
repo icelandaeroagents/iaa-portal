@@ -19,11 +19,15 @@
   const SHIFT_MIN = 12 * 60;           // minutes in a full shift
   const LUNCH_PROMPT_AFTER = 6 * 60;   // ask about lunch at clock-out after this many minutes
   const FORGOT_AFTER = 13 * 60;        // management are told after this many minutes on the clock
+  const REVIEW_EXTRA_MIN = 15;         // shifts this many minutes over 12 h are listed in To review
   const TZ = "Atlantic/Reykjavik";
 
   let month = null;      // "2026-11"
   let teamOpen = {};     // person id → expanded in the Team view
   let tick = null;
+  let myView = null, myWeek = null;                 // staff: "week" (Timeline) or "month" (Calendar)
+  let teamWeek = null, teamDay = null, teamStation = "All", personView = "week", personWeek = null;
+  const stillWorking = new Set();                    // "Still working" pressed in To review (this visit)
 
   // ---------- small helpers ----------
   const pad = (n) => String(n).padStart(2, "0");
@@ -281,12 +285,111 @@
   }
   function stat(h, n, label, cls) { return h("div", { class: "stat " + (cls || "") }, h("span", { class: "stat-n" }, String(n)), h("span", { class: "stat-label" }, label)); }
 
+  // ======================================================================
+  // Shared drawings for hours (December 2026): Timeline (week) and Calendar (month)
+  // ======================================================================
+  const ROLE_NAME = (r) => ({ management: "Management", staff: "Staff", station_lead: "Station lead" })[r] || "";
+  const hmc = (min) => { const m = Math.max(0, Math.round(min || 0)); return Math.floor(m / 60) + ":" + pad(m % 60); };   // 12:05
+  const isoDay = (ts) => new Date(ts).toLocaleDateString("en-CA", { timeZone: TZ });
+  const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const weekStartOf = (iso) => { const d = new Date(iso + "T12:00:00Z"); return addDays(iso, -((d.getUTCDay() + 6) % 7)); };
+  const todayIso = () => isoDay(Date.now());
+  const dmy = (iso) => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
+  const dayShort = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" }) + " " + iso.slice(8, 10) + "/" + iso.slice(5, 7);
+  const minsOfDay = (ts) => { const t = new Date(ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: TZ }); return (+t.slice(0, 2)) * 60 + (+t.slice(3, 5)); };
+  const workedNow = (s) => (s.clock_out ? (s.worked_minutes || 0) : minutesSince(s.clock_in));
+  const reviewReasons = (s) => [
+    !s.in_confirmed && !/^Management/.test(s.in_reason || "") ? "Clock-in location not confirmed" + (s.in_reason ? ` – “${s.in_reason}”` : "") : null,
+    s.out_confirmed === false && !/^Management/.test(s.out_reason || "") ? "Clock-out location not confirmed" + (s.out_reason ? ` – “${s.out_reason}”` : "") : null,
+    s.staff_note ? `Comment: “${s.staff_note}”` : null].filter(Boolean);
+  function byDay(rows) { const m = {}; rows.forEach((s) => { const d = isoDay(s.clock_in); (m[d] = m[d] || []).push(s); }); return m; }
+
+  // A week (or any list of days) as bars across 24 hours.
+  // opts: { title, right (element), action(shift) -> element|null, showReasons }
+  function timelineCard(h, days, rows, opts) {
+    const B = byDay(rows), nowM = minsOfDay(Date.now()), today = todayIso();
+    const pct = (m) => (Math.max(0, Math.min(1440, m)) / 1440 * 100).toFixed(2) + "%";
+    const ticks = () => [0, 6, 12, 18, 24].map((hh) => h("span", { class: "tl-tick", style: `left:${hh / 24 * 100}%` }));
+    const rowsEl = days.map((iso) => {
+      const list = B[iso] || [];
+      const track = h("div", { class: "tl-track" }, ticks());
+      list.forEach((s) => {
+        const a = minsOfDay(s.clock_in);
+        const open = !s.clock_out;
+        let b = open ? (iso === today ? nowM : 1440) : (isoDay(s.clock_out) === iso ? minsOfDay(s.clock_out) : 1440);
+        if (b <= a) b = Math.min(1440, a + 1);
+        const base = Math.min(b, a + SHIFT_MIN);
+        track.append(h("span", { class: "tl-bar" + (open ? " is-open" : "") + (b > a + SHIFT_MIN ? " has-extra" : ""), style: `left:${pct(a)};width:${pct(base - a)}`, title: `${clock(s.clock_in)} – ${open ? "on the clock" : clock(s.clock_out)}` }));
+        if (b > a + SHIFT_MIN) track.append(h("span", { class: "tl-extra", style: `left:${pct(a + SHIFT_MIN)};width:${pct(b - a - SHIFT_MIN)}` }));
+      });
+      if (iso === today) track.append(h("span", { class: "tl-now", style: `left:${pct(nowM)}`, title: "Now" }));
+      const worked = list.reduce((t, s) => t + workedNow(s), 0);
+      const open = list.some((s) => !s.clock_out);
+      const lunches = list.reduce((t, s) => t + (s.lunches || 0), 0);
+      const flagged = list.filter((s) => !s.reviewed);
+      const right = list.length
+        ? h("div", { class: "tl-total" }, h("b", { class: open ? "is-open" : null }, hmc(worked)),
+            h("span", null, list.map((s) => `${clock(s.clock_in)} – ${s.clock_out ? clock(s.clock_out) : "now"}`).join(", ") + (lunches ? ` · 🍽 ${lunches}` : "")))
+        : h("div", { class: "tl-total is-off" }, "Off");
+      const acts = opts.action && list.length ? h("div", { class: "tl-act" }, list.map((s) => opts.action(s))) : (opts.action ? h("div", { class: "tl-act" }) : null);
+      const reasons = opts.showReasons && flagged.length ? h("div", { class: "tl-reasons" }, flagged.map((s) => reviewReasons(s).join(" · ") || "To review")) : null;
+      return h("div", { class: "tl-row" + (flagged.length && opts.showReasons ? " is-review" : "") + (iso === today ? " is-today" : "") + (opts.action ? " has-act" : "") },
+        h("div", { class: "tl-day" }, h("b", null, dayShort(iso).split(" ")[0]), " ", h("span", null, dayShort(iso).split(" ")[1])),
+        track, right, acts, reasons);
+    });
+    const scale = h("div", { class: "tl-row tl-scale" + (opts.action ? " has-act" : "") }, h("span"),
+      h("div", { class: "tl-track tl-labels" }, [0, 6, 12, 18, 24].map((hh) => h("span", { style: `left:${hh / 24 * 100}%` }, pad(hh % 24 === 0 && hh ? 24 : hh) + ":00"))), h("span"), opts.action ? h("span") : null);
+    const legend = h("p", { class: "tl-legend" },
+      h("span", null, h("i", { class: "tl-key" }), "Shift (up to 12 h)"), h("span", null, h("i", { class: "tl-key is-extra" }), "Additional hours"),
+      h("span", null, h("i", { class: "tl-key is-open" }), "On the clock now"), h("span", null, "🍽 lunches"));
+    return h("section", { class: "panel tl-card" },
+      opts.title ? h("div", { class: "tl-head" }, h("h2", null, opts.title), opts.right || null) : null,
+      scale, rowsEl, legend);
+  }
+
+  // A month as a calendar: hours in each day, additional hours underneath.
+  // opts: { onDay(iso, shifts, el) }
+  function calendarGrid(h, m, rows, opts) {
+    const B = byDay(rows), today = todayIso();
+    const first = m + "-01", lead = (new Date(first + "T12:00:00Z").getUTCDay() + 6) % 7, n = daysIn(m);
+    const cells = [];
+    for (let i = 0; i < lead; i++) cells.push(h("div", { class: "hc-day is-blank", "aria-hidden": "true" }));
+    for (let d = 1; d <= n; d++) {
+      const iso = m + "-" + pad(d), list = B[iso] || [];
+      const worked = list.reduce((t, s) => t + workedNow(s), 0), extra = list.reduce((t, s) => t + (s.additional_minutes || 0), 0);
+      const open = list.some((s) => !s.clock_out), flagged = list.some((s) => !s.reviewed);
+      const kids = [h("span", { class: "hc-n" }, String(d))];
+      if (list.length) {
+        kids.push(h("b", { class: "hc-h" + (open ? " is-open" : "") }, open ? "On now" : hmc(worked)));
+        if (extra) kids.push(h("span", { class: "hc-x" }, "+" + hmc(extra)));
+        if (flagged) kids.push(h("span", { class: "hc-flag", title: "To review" }, "!"));
+      }
+      const cls = "hc-day" + (list.length ? " has-hours" : "") + (iso === today ? " is-today" : "") + (flagged ? " is-review" : "");
+      const el = opts && opts.onDay && list.length ? h("button", { class: cls, type: "button", title: list.map((s) => `${clock(s.clock_in)} – ${s.clock_out ? clock(s.clock_out) : "now"}`).join(", ") }, kids) : h("div", { class: cls }, kids);
+      if (opts && opts.onDay && list.length) el.addEventListener("click", () => opts.onDay(iso, list, el));
+      cells.push(el);
+    }
+    return h("div", { class: "hc-grid" }, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => h("div", { class: "hc-head" }, w)), cells);
+  }
+  function viewSwitch(h, items, active, onPick) {
+    return h("div", { class: "seg", role: "group" }, items.map(([k, label]) => h("button", { type: "button", "aria-pressed": String(k === active), onclick: () => onPick(k) }, label)));
+  }
+  function weekNav(h, ws, onGo) {
+    const prev = h("button", { class: "btn btn-quiet btn-small", type: "button", "aria-label": "Previous week", onclick: () => onGo(addDays(ws, -7)) }, "‹");
+    const next = h("button", { class: "btn btn-quiet btn-small", type: "button", "aria-label": "Next week", onclick: () => onGo(addDays(ws, 7)) }, "›");
+    if (ws >= weekStartOf(todayIso())) next.disabled = true;
+    return h("div", { class: "row clock-month" }, prev, h("b", null, `${dmy(ws).slice(0, 5)} – ${dmy(addDays(ws, 6))}`), next);
+  }
+  function weekRange(ws) { return [ws + "T00:00:00Z", addDays(ws, 7) + "T00:00:00Z"]; }
+
   // ---------------- My hours ----------------
   async function myPage(main, ctx) {
     const { h, fill, pageHead, db, state } = ctx;
     const redraw = () => myPage(main, ctx);
+    if (!myView) { try { myView = localStorage.getItem("iaa-hours-view") === "month" ? "month" : "week"; } catch (e) { myView = "week"; } }
+    if (!myWeek) myWeek = weekStartOf(todayIso());
     fill(main, pageHead("Hours"), tabs(ctx, "me"), h("p", { class: "empty" }, "Loading…"));
-    const [from, to] = monthRange(month);
+    const [from, to] = myView === "week" ? weekRange(myWeek) : monthRange(month);
     const r = await db.from("time_shift_hours").select("*").eq("profile_id", state.profile.id).gte("clock_in", from).lt("clock_in", to).order("clock_in", { ascending: true });
     if (r.error) { fill(main, pageHead("Hours"), h("p", { class: "notice is-error" }, "The time clock isn’t set up yet (database update 44).")); return; }
     const rows = r.data || [];
@@ -326,7 +429,7 @@
           h("td", null, where(s, "in"), s.clock_out ? h("br") : null, s.clock_out ? where(s, "out") : null,
             s.edited_by_name ? h("span", { class: "fineprint" }, h("br"), `Corrected by ${s.edited_by_name}`) : null),
           noteCell);
-      })))) : h("p", { class: "empty" }, "No shifts this month.");
+      })))) : h("p", { class: "empty" }, myView === "week" ? "No shifts this week." : "No shifts this month.");
 
     // Forgot to clock in and out altogether: ask management to add the shift.
     const rq = await db.from("time_requests").select("*").eq("profile_id", state.profile.id).order("created_at", { ascending: false }).limit(20);
@@ -343,15 +446,34 @@
       else ctx.setStatus(locOut, `Not accepted here. ${loc.message} You could still clock in with a reason.`, true);
     });
 
+    // Week: the Timeline. Month: the Calendar with the month's totals beside it.
+    let checked = null;
+    if (myView === "week") {
+      const wc = await db.from("time_week_checks").select("checked_by_name, checked_at").eq("profile_id", state.profile.id).eq("week_start", myWeek);
+      checked = !wc.error && (wc.data || [])[0];
+    }
+    const setView = (v) => { myView = v; try { localStorage.setItem("iaa-hours-view", v); } catch (e) { /* storage off */ } redraw(); };
+    const openMin = rows.filter((x) => !x.clock_out).reduce((a, x) => a + minutesSince(x.clock_in), 0);
+    const period = myView === "week" ? "This week" : "In " + monthLabel(month).split(" ")[0];
+    const nShifts = t.shifts + rows.filter((x) => !x.clock_out).length;
+    const sentence = h("p", { class: "hours-sentence" }, `${period} you’ve worked `, h("b", null, hm(t.worked + openMin)), ` over `, h("b", null, `${nShifts} ${nShifts === 1 ? "shift" : "shifts"}`),
+      t.extra ? h("span", null, " – ", h("b", { class: "is-warn" }, hm(t.extra) + " additional")) : null, `, ${t.lunches} ${t.lunches === 1 ? "lunch" : "lunches"}.`);
+    const visual = myView === "week"
+      ? timelineCard(h, [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(myWeek, i)), rows, { title: `${dmy(myWeek).slice(0, 5)} – ${dmy(addDays(myWeek, 6))}`,
+          right: checked ? h("span", { class: "chip chip-pass" }, `✓ Checked by ${checked.checked_by_name || "management"}`) : null })
+      : h("div", { class: "hc-layout" },
+          h("section", { class: "panel" }, calendarGrid(h, month, rows, null)),
+          h("section", { class: "panel hc-side" }, h("h2", null, monthLabel(month)),
+            h("div", { class: "hc-big" }, hmc(t.worked + openMin)), h("p", { class: "sub" }, "hours worked"),
+            h("dl", { class: "hc-dl" }, h("dt", null, "Shifts"), h("dd", null, String(nShifts)), h("dt", null, "Additional hours"), h("dd", { class: t.extra ? "is-warn" : null }, hmc(t.extra)),
+              h("dt", null, "Lunches"), h("dd", null, String(t.lunches)), h("dt", null, "To review"), h("dd", null, String(t.flagged)))));
+
     fill(main, pageHead("Hours", "Your shifts, lunch and hours. Clock in and out on the Home page."),
       tabs(ctx, "me"),
-      monthNav(ctx, redraw),
-      h("div", { class: "stat-grid" },
-        stat(h, t.shifts, "Shifts"),
-        stat(h, hm(t.worked), "Hours worked"),
-        stat(h, hm(t.extra), "Additional hours (beyond 12 h)", t.extra ? "is-warn" : ""),
-        stat(h, t.lunches, "Lunches")),
-      table, status, reqPanel,
+      h("div", { class: "hours-bar" }, viewSwitch(h, [["week", "Week"], ["month", "Month"]], myView, setView),
+        myView === "week" ? weekNav(h, myWeek, (ws) => { myWeek = ws; redraw(); }) : monthNav(ctx, redraw)),
+      sentence, visual,
+      h("section", { class: "panel" }, h("h2", null, "Shift details"), table), status, reqPanel,
       h("div", { class: "row clock-row" }, locBtn), locOut,
       h("p", { class: "fineprint" }, "Worked = clock-out − clock-in. Up to 12 hours on a shift counts as the shift; anything beyond 12 hours is additional hours. Lunches are recorded, not deducted. If something is wrong, ask for a correction – management will fix it and the change is kept in a history."));
   }
@@ -423,7 +545,7 @@
     const [mr, or, pr, kr, tq] = await Promise.all([
       db.from("time_shift_hours").select("*").gte("clock_in", from).lt("clock_in", to).order("clock_in", { ascending: true }),
       db.from("time_shift_hours").select("*").is("clock_out", null).order("clock_in", { ascending: true }),
-      db.from("profiles").select("id, full_name, email, active").eq("active", true).order("full_name", { ascending: true }),
+      db.from("profiles").select("*").eq("active", true).order("full_name", { ascending: true }),
       db.from("time_kiosks").select("*").order("created_at", { ascending: true }),
       db.from("time_requests").select("*").eq("status", "pending").order("clock_in", { ascending: true })
     ]);
@@ -675,13 +797,254 @@
           ].map((r) => h("tr", null, h("td", null, h("b", null, r[0])), h("td", null, r[1]), h("td", null, r[2]))))),
       h("p", { class: "fineprint" }, "Month end: when On the clock now and To review are both empty, the month is clean – download the Excel."));
 
-    fill(main, pageHead("Hours", "Who’s on the clock, shifts to review, and each person’s monthly totals."),
-      tabs(ctx, "team"), guide, reqsPanel, nowPanel, reviewPanel,
-      monthNav(ctx, redraw),
+    // ==================================================================
+    // Team tabs (December 2026): To review · Week grid · Today – all staff · People · Month & payroll
+    // ==================================================================
+    const sub = (location.hash.match(/^#\/hours\/team\/([a-z]+)/) || [])[1] || "review";
+    const personId = (location.hash.match(/^#\/hours\/team\/person\/([^/?#]+)/) || [])[1] || null;
+    const go = (path) => { location.hash = "#/hours/team/" + path; };
+    const personName = (id) => { const p = people.find((x) => x.id === id); return p ? (p.full_name || p.email) : "Former staff"; };
+    const scrollToEditor = () => setTimeout(() => { const e = main.querySelector(".clock-edit"); if (e) e.scrollIntoView({ behavior: "smooth", block: "center" }); }, 80);
+    const openFrom = (s, anchor) => { openEditor(s, anchor); scrollToEditor(); };
+    const notSetUp = (r) => r && r.error && /time_week_checks|time_checks|relation|schema cache/i.test(r.error.message || "");
+
+    // ---- To review: only what needs a decision ----
+    async function reviewView() {
+      const since = new Date(Date.now() - 45 * 86400000).toISOString();
+      const [rr, cr, wr] = await Promise.all([
+        db.from("time_shift_hours").select("*").gte("clock_in", since).order("clock_in", { ascending: false }),
+        db.from("time_checks").select("shift_id, checked_by_name"),
+        db.from("time_week_checks").select("profile_id, week_start")]);
+      const recent = rr.data || [];
+      const checkedShift = new Set(cr.error ? [] : (cr.data || []).map((x) => x.shift_id));
+      const checkedWeek = new Set(wr.error ? [] : (wr.data || []).map((x) => x.profile_id + "|" + x.week_start));
+      const items = [];
+      openNow.filter((s) => minutesSince(s.clock_in) > FORGOT_AFTER && !stillWorking.has(s.id)).forEach((s) => items.push({ s, kind: "Still on the clock", tone: "chip-sev-high",
+        detail: `${hm(minutesSince(s.clock_in))} on the clock – forgot to clock out?`, acts: (row) => [
+          h("button", { class: "btn btn-small", type: "button", onclick: () => openFrom(s, row) }, "Set clock-out"),
+          h("button", { class: "btn btn-quiet btn-small", type: "button", onclick: () => { stillWorking.add(s.id); redraw(); } }, "Still working")] }));
+      recent.filter((s) => !s.reviewed && s.clock_out).forEach((s) => {
+        const why = reviewReasons(s);
+        items.push({ s, kind: why.some((w) => /location/.test(w)) ? "Location not confirmed" : "Comment from staff", tone: why.some((w) => /location/.test(w)) ? "chip-sev-high" : "chip-status-under_review",
+          detail: why.join(" · ") || "Marked to review", acts: (row) => [
+            h("button", { class: "btn btn-small", type: "button", onclick: async (e) => { e.target.disabled = true; const u = await db.from("time_shifts").update({ reviewed: true }).eq("id", s.id); if (u.error) { e.target.disabled = false; ctx.setStatus(status, u.error.message, true); return; } redraw(); } }, "Looks right"),
+            h("button", { class: "btn btn-quiet btn-small", type: "button", onclick: () => openFrom(s, row) }, "Correct")] });
+      });
+      recent.filter((s) => s.clock_out && s.reviewed && (s.additional_minutes || 0) >= REVIEW_EXTRA_MIN && !checkedShift.has(s.id) && !checkedWeek.has(s.profile_id + "|" + weekStartOf(isoDay(s.clock_in))))
+        .forEach((s) => items.push({ s, kind: "Over 12 hours", tone: "chip-status-new",
+          detail: `${hm(s.worked_minutes)}: 12 h shift + ${hm(s.additional_minutes)} additional`, acts: (row) => [
+            h("button", { class: "btn btn-small", type: "button", disabled: cr.error ? true : null, title: cr.error ? "Needs database update 51" : null, onclick: async (e) => { e.target.disabled = true; const u = await db.from("time_checks").insert({ shift_id: s.id }); if (u.error) { e.target.disabled = false; ctx.setStatus(status, u.error.message, true); return; } redraw(); } }, "Looks right"),
+            h("button", { class: "btn btn-quiet btn-small", type: "button", onclick: () => openFrom(s, row) }, "Correct")] }));
+      const total = items.length + pendingReqs.length;
+      const list = h("section", { class: "panel review-list" }, items.length ? items.map((it) => {
+        const row = h("div", { class: "review-item" });
+        row.append(h("span", { class: "chip " + it.tone }, it.kind),
+          h("div", { class: "review-what" }, h("div", null, h("b", null, it.s.person_name), ` · ${dayShort(isoDay(it.s.clock_in))}/${isoDay(it.s.clock_in).slice(0, 4)} · ${clock(it.s.clock_in)} → ${it.s.clock_out ? clock(it.s.clock_out) : "now"}`),
+            h("div", { class: "sub" }, it.detail)),
+          h("div", { class: "review-acts" }, it.acts(row)));
+        return row;
+      }) : h("p", { class: "empty" }, pendingReqs.length ? "No shifts to check – see the missed-shift requests below." : "Nothing to check – the hours are ready for payroll. ✓"));
+      return [
+        h("section", { class: "panel review-count" }, h("span", { class: "review-n" }, String(total)), h("span", null, total === 1 ? "thing to check" : "things to check"),
+          h("span", { class: "sub" }, ["Still on the clock", "Location not confirmed", "Comment from staff", "Over 12 hours"].map((k) => { const n = items.filter((i) => i.kind === k).length; return n ? `${n} ${k.toLowerCase()}` : null; }).filter(Boolean).concat(pendingReqs.length ? [`${pendingReqs.length} missed-shift ${pendingReqs.length === 1 ? "request" : "requests"}`] : []).join(" · "))),
+        notSetUp(cr) ? h("p", { class: "notice" }, "Run database update 51 to use “Looks right” on long shifts and the weekly Checked sign-off.") : null,
+        list, reqsPanel,
+        h("p", { class: "fineprint" }, "Looks right marks the shift checked; corrections keep their history and the person sees who corrected it. Shifts 15 minutes or more over 12 hours are listed; they leave this list once checked here, or when the person’s week is ticked Checked in the Week grid. The last 45 days are shown.")];
+    }
+
+    // ---- Week grid: the whole team's week, ticked off person by person ----
+    async function weekView() {
+      if (!teamWeek) teamWeek = weekStartOf(todayIso());
+      const [wf, wt] = weekRange(teamWeek);
+      const [wr, kr] = await Promise.all([
+        db.from("time_shift_hours").select("*").gte("clock_in", wf).lt("clock_in", wt).order("clock_in", { ascending: true }),
+        db.from("time_week_checks").select("*").eq("week_start", teamWeek)]);
+      const wrows = wr.data || [], checks = kr.error ? [] : (kr.data || []);
+      const days = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(teamWeek, i));
+      const ids = Array.from(new Set(people.map((p) => p.id).concat(wrows.map((s) => s.profile_id))));
+      const withShifts = new Set(wrows.map((s) => s.profile_id));
+      ids.sort((a, b) => (withShifts.has(b) - withShifts.has(a)) || personName(a).localeCompare(personName(b)));
+      const section = h("section", { class: "panel week-grid-panel" });
+      const tbl = h("table", { class: "week-grid" },
+        h("thead", null, h("tr", null, h("th", null, "Person"), days.map((d) => h("th", { class: /^(Sat|Sun)/.test(dayShort(d)) ? "is-weekend" : null }, dayShort(d))), h("th", { class: "num" }, "Week"), h("th", null, "Checked"))),
+        h("tbody", null, ids.map((id) => {
+          const mine = wrows.filter((s) => s.profile_id === id);
+          const tot = mine.reduce((t, s) => t + workedNow(s), 0), extra = mine.reduce((t, s) => t + (s.additional_minutes || 0), 0);
+          const chk = checks.find((c) => c.profile_id === id);
+          const cells = days.map((d) => {
+            const list = mine.filter((s) => isoDay(s.clock_in) === d);
+            if (!list.length) return h("td", { class: "wg-off" }, "–");
+            const mins = list.reduce((t, s) => t + workedNow(s), 0);
+            const flag = list.some((s) => !s.reviewed) ? "is-review" : list.some((s) => !s.clock_out) ? "is-open" : list.some((s) => (s.additional_minutes || 0) > 0) ? "is-extra" : "";
+            const b = h("button", { class: "wg-cell " + flag, type: "button", title: list.map((s) => `${clock(s.clock_in)} – ${s.clock_out ? clock(s.clock_out) : "now"}${s.reviewed ? "" : " · to review"}`).join(", ") + " – click to open" },
+              list.some((s) => !s.clock_out) ? "On now" : hmc(mins), flag === "is-extra" ? "+" : flag === "is-review" ? " !" : "");
+            b.addEventListener("click", () => list.forEach((s) => openFrom(s, section)));
+            return h("td", null, b);
+          });
+          const mark = chk
+            ? h("span", { class: "wg-checked" }, "✓ " + (chk.checked_by_name || "Checked"), h("button", { class: "linkish", type: "button", title: "Undo", onclick: async () => { const u = await db.from("time_week_checks").delete().eq("profile_id", id).eq("week_start", teamWeek); if (u.error) { ctx.setStatus(status, u.error.message, true); return; } redraw(); } }, "undo"))
+            : mine.length ? h("button", { class: "btn btn-quiet btn-small", type: "button", disabled: kr.error ? true : null, title: kr.error ? "Needs database update 51" : null,
+                onclick: async (e) => { e.target.disabled = true; const u = await db.from("time_week_checks").insert({ profile_id: id, week_start: teamWeek }); if (u.error) { e.target.disabled = false; ctx.setStatus(status, u.error.message, true); return; } redraw(); } }, "Mark checked") : h("span", { class: "sub" }, "–");
+          return h("tr", { class: mine.length ? null : "is-quiet" },
+            h("td", null, h("a", { href: "#/hours/team/person/" + id, class: "wg-name" }, personName(id))), cells,
+            h("td", { class: "num" }, mine.length ? h("b", null, hmc(tot)) : "–", extra ? h("span", { class: "wg-x" }, "+" + hmc(extra)) : null), h("td", null, mark));
+        })));
+      section.append(h("div", { class: "table-wrap" }, tbl));
+      const nChecked = ids.filter((id) => withShifts.has(id) && checks.some((c) => c.profile_id === id)).length;
+      return [
+        h("div", { class: "hours-bar" }, weekNav(h, teamWeek, (ws) => { teamWeek = ws; redraw(); }), h("span", null, h("b", null, `${nChecked} of ${withShifts.size}`), " checked")),
+        notSetUp(kr) ? h("p", { class: "notice" }, "Run database update 51 to tick weeks as Checked.") : null,
+        section,
+        h("p", { class: "tl-legend" }, h("span", null, h("b", { class: "wg-cell is-extra" }, "13:25+"), " over 12 h"), h("span", null, h("b", { class: "wg-cell is-review" }, "11:55 !"), " to review"),
+          h("span", null, h("b", { class: "wg-cell is-open" }, "On now"), " on the clock"), h("span", null, "Click a box to open that shift · click a name for their full breakdown"))];
+    }
+
+    // ---- Today – all staff: rostered against clocked, grouped by airport ----
+    async function todayView() {
+      if (!teamDay) teamDay = todayIso();
+      const df = teamDay + "T00:00:00Z", dt = addDays(teamDay, 1) + "T00:00:00Z";
+      const [dr, rr] = await Promise.all([
+        db.from("time_shift_hours").select("*").gte("clock_in", df).lt("clock_in", dt).order("clock_in", { ascending: true }),
+        db.from("rosters").select("sheets").order("uploaded_at", { ascending: false }).limit(1)]);
+      const shifts = (dr.data || []).concat(teamDay === todayIso() ? openNow.filter((s) => s.clock_in < df) : []);
+      // Rostered shifts with times (e.g. "0700-1900") from the published roster.
+      const rostered = [];
+      const P = window.IAARosterParse, R = window.IAARoster;
+      const sheets = !rr.error && rr.data && rr.data[0] ? (rr.data[0].sheets || []) : [];
+      if (P && R && R.nameMatcher) {
+        const matchers = people.map((p) => ({ p, m: R.nameMatcher(p) }));
+        sheets.forEach((sh) => (P.day(sh.blocks || [], teamDay) || []).forEach((e) => {
+          const t = String(e.label || "").match(/(\d{2})(\d{2})\s*-\s*(\d{2})(\d{2})/);
+          if (!t) return;
+          matchers.forEach(({ p, m }) => { if (m(e.value) && !rostered.some((x) => x.id === p.id)) rostered.push({ id: p.id, a: (+t[1]) * 60 + (+t[2]), b: (+t[3]) * 60 + (+t[4]), label: e.label }); });
+        }));
+      }
+      const ids = Array.from(new Set(rostered.map((r) => r.id).concat(shifts.map((s) => s.profile_id))));
+      const stationOf = (id) => { const s = shifts.find((x) => x.profile_id === id && x.in_station); if (s) return s.in_station; const p = people.find((x) => x.id === id); return p && p.station_codes && p.station_codes[0] ? p.station_codes[0] : "Other"; };
+      const isToday = teamDay === todayIso(), nowM = minsOfDay(Date.now());
+      const pct = (m) => (Math.max(0, Math.min(1440, m)) / 1440 * 100).toFixed(2) + "%";
+      let onNow = 0, finished = 0, missing = 0, over12 = 0;
+      const rowFor = (id) => {
+        const mine = shifts.filter((s) => s.profile_id === id), ros = rostered.find((r) => r.id === id);
+        const track = h("div", { class: "tl-track" }, [0, 6, 12, 18, 24].map((hh) => h("span", { class: "tl-tick", style: `left:${hh / 24 * 100}%` })));
+        if (ros) track.append(h("span", { class: "tl-ghost", style: `left:${pct(ros.a)};width:${pct(ros.b - ros.a)}`, title: "Rostered " + ros.label }));
+        mine.forEach((s) => {
+          const a = isoDay(s.clock_in) === teamDay ? minsOfDay(s.clock_in) : 0;
+          let b = s.clock_out ? minsOfDay(s.clock_out) : (isToday ? nowM : 1440); if (b <= a) b = Math.min(1440, a + 1);
+          track.append(h("span", { class: "tl-bar" + (s.clock_out ? "" : " is-open"), style: `left:${pct(a)};width:${pct(Math.min(b, a + SHIFT_MIN) - a)}` }));
+          if (b > a + SHIFT_MIN) track.append(h("span", { class: "tl-extra", style: `left:${pct(a + SHIFT_MIN)};width:${pct(b - a - SHIFT_MIN)}` }));
+        });
+        if (isToday) track.append(h("span", { class: "tl-now", style: `left:${pct(nowM)}` }));
+        let right;
+        const open = mine.find((s) => !s.clock_out);
+        if (open) { onNow++; right = h("span", { class: "td-on" }, "● On since " + clock(open.clock_in)); }
+        else if (mine.length) { finished++; const w = mine.reduce((t, s) => t + (s.worked_minutes || 0), 0); if (w > SHIFT_MIN) over12++; right = h("span", null, mine.map((s) => `${clock(s.clock_in)} – ${clock(s.clock_out)}`).join(", "), " · ", h("b", null, hmc(w))); }
+        else if (ros && isToday && nowM > ros.a + 15) { missing++; right = h("span", { class: "chip chip-sev-high" }, "Rostered – not clocked in"); }
+        else right = h("span", { class: "sub" }, ros ? `Rostered ${pad(Math.floor(ros.a / 60))}:${pad(ros.a % 60)} – ${pad(Math.floor(ros.b / 60))}:${pad(ros.b % 60)}` : "");
+        return h("div", { class: "tl-row td-row" }, h("a", { class: "tl-day wg-name", href: "#/hours/team/person/" + id }, personName(id)), track, h("div", { class: "td-right" }, right));
+      };
+      const groups = {};
+      ids.forEach((id) => { const st = stationOf(id); (groups[st] = groups[st] || []).push(id); });
+      const order = ["BIRK", "BIKF", "BIAR"].concat(Object.keys(groups).filter((k) => ["BIRK", "BIKF", "BIAR"].indexOf(k) === -1));
+      const body = [];
+      order.filter((st) => groups[st] && (teamStation === "All" || teamStation === st)).forEach((st) => {
+        body.push(h("div", { class: "td-group" }, st));
+        groups[st].sort((a, b) => personName(a).localeCompare(personName(b))).forEach((id) => body.push(rowFor(id)));
+      });
+      const dayNav = h("div", { class: "row clock-month" },
+        h("button", { class: "btn btn-quiet btn-small", type: "button", "aria-label": "Previous day", onclick: () => { teamDay = addDays(teamDay, -1); redraw(); } }, "‹"),
+        h("b", null, new Date(teamDay + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })),
+        h("button", { class: "btn btn-quiet btn-small", type: "button", "aria-label": "Next day", disabled: teamDay >= todayIso() ? true : null, onclick: () => { teamDay = addDays(teamDay, 1); redraw(); } }, "›"),
+        !isToday ? h("button", { class: "btn btn-quiet btn-small", type: "button", onclick: () => { teamDay = todayIso(); redraw(); } }, "Today") : null);
+      const card = h("section", { class: "panel tl-card" },
+        h("div", { class: "tl-row tl-scale td-row" }, h("span"), h("div", { class: "tl-track tl-labels" }, [0, 6, 12, 18, 24].map((hh) => h("span", { style: `left:${hh / 24 * 100}%` }, pad(hh) + ":00"))), h("span")),
+        body.length ? body : h("p", { class: "empty" }, "Nobody rostered or clocked in on this day."),
+        h("p", { class: "tl-legend" }, h("span", null, h("i", { class: "tl-key is-ghost" }), "Rostered shift"), h("span", null, h("i", { class: "tl-key" }), "Clocked"),
+          h("span", null, h("i", { class: "tl-key is-open" }), "On the clock now"), isToday ? h("span", null, h("i", { class: "tl-key is-now" }), "Now") : null));
+      return [
+        h("div", { class: "hours-bar" }, dayNav, viewSwitch(h, [["All", "All"], ["BIRK", "BIRK"], ["BIKF", "BIKF"], ["BIAR", "BIAR"]], teamStation, (v) => { teamStation = v; redraw(); })),
+        h("div", { class: "stat-grid" }, stat(h, onNow, "On the clock now"), stat(h, finished, "Finished"), stat(h, missing, "Rostered but not clocked in", missing ? "is-bad" : ""), stat(h, over12, "Over 12 h", over12 ? "is-warn" : "")),
+        card];
+    }
+
+    // ---- People: everyone, click a person ----
+    async function peopleView() {
+      const ws = weekStartOf(todayIso()), [wf, wt] = weekRange(ws);
+      const wr = await db.from("time_shift_hours").select("*").gte("clock_in", wf).lt("clock_in", wt);
+      const wrows = wr.data || [];
+      const ids = Array.from(new Set(people.map((p) => p.id).concat(rows.map((s) => s.profile_id))));
+      ids.sort((a, b) => personName(a).localeCompare(personName(b)));
+      const mLabel = monthLabel(month).split(" ")[0];
+      return [
+        monthNav(ctx, redraw),
+        h("section", { class: "panel panel-table" }, h("div", { class: "table-wrap" }, h("table", { class: "people-hours" },
+          h("thead", null, h("tr", null, h("th", null, "Person"), h("th", null, "Right now"), h("th", { class: "num" }, "This week"), h("th", { class: "num" }, mLabel), h("th", { class: "num" }, "Additional"), h("th", null, "To review"), h("th", null, ""))),
+          h("tbody", null, ids.map((id) => {
+            const p = people.find((x) => x.id === id) || {};
+            const open = openNow.find((s) => s.profile_id === id);
+            const mo = rows.filter((s) => s.profile_id === id), wk = wrows.filter((s) => s.profile_id === id);
+            const tm = totals(mo), flagged = mo.filter((s) => !s.reviewed).length;
+            return h("tr", null,
+              h("td", null, h("a", { class: "wg-name", href: "#/hours/team/person/" + id }, personName(id)), h("span", { class: "sub" }, (p.station_codes || []).join(" · "))),
+              h("td", null, open ? h("span", { class: "td-on" }, `● On the clock since ${clock(open.clock_in)}${open.in_station ? " · " + open.in_station : ""}`) : h("span", { class: "sub" }, "Off")),
+              h("td", { class: "num" }, h("b", null, hmc(wk.reduce((t, s) => t + workedNow(s), 0)))),
+              h("td", { class: "num" }, hmc(tm.worked)),
+              h("td", { class: "num" + (tm.extra ? " is-warn" : "") }, hmc(tm.extra)),
+              h("td", null, flagged ? h("span", { class: "chip chip-sev-high" }, String(flagged)) : h("span", { class: "sub" }, "–")),
+              h("td", { class: "num" }, h("a", { class: "btn btn-quiet btn-small", href: "#/hours/team/person/" + id }, "View hours ›")));
+          })))))];
+    }
+
+    // ---- One person: their hours as Timeline (week) or Calendar (month), with Correct ----
+    async function personView_() {
+      const p = people.find((x) => x.id === personId) || { id: personId, full_name: personName(personId) };
+      if (!personWeek) personWeek = weekStartOf(todayIso());
+      const [pf, pt] = personView === "week" ? weekRange(personWeek) : monthRange(month);
+      const [pr2, kr] = await Promise.all([
+        db.from("time_shift_hours").select("*").eq("profile_id", personId).gte("clock_in", pf).lt("clock_in", pt).order("clock_in", { ascending: true }),
+        personView === "week" ? db.from("time_week_checks").select("*").eq("profile_id", personId).eq("week_start", personWeek) : Promise.resolve({ data: [] })]);
+      const prow = pr2.data || [], t = totals(prow), chk = !kr.error && (kr.data || [])[0];
+      const flagged = prow.filter((s) => !s.reviewed).length;
+      const openMin = prow.filter((x) => !x.clock_out).reduce((a, x) => a + minutesSince(x.clock_in), 0);
+      const first = String(p.full_name || p.email || "").split(/\s+/)[0];
+      const initials = String(p.full_name || p.email || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+      const open = openNow.find((s) => s.profile_id === personId);
+      const head = h("section", { class: "panel person-head" },
+        h("div", { class: "person-top" }, h("span", { class: "person-avatar", "aria-hidden": "true" }, initials),
+          h("div", null, h("h2", null, p.full_name || p.email || "Person"), h("span", { class: "sub" }, [ROLE_NAME(p.role), (p.station_codes || []).join(" · ")].filter(Boolean).join(" · "))),
+          open ? h("span", { class: "chip chip-status-under_review" }, `On the clock since ${clock(open.clock_in)}${open.in_station ? " · " + open.in_station : ""}`) : null),
+        h("p", { class: "hours-sentence" }, `${personView === "week" ? "This week" : "In " + monthLabel(month).split(" ")[0]} ${first} has worked `, h("b", null, hm(t.worked + openMin)), " over ", h("b", null, `${t.shifts + prow.filter((x) => !x.clock_out).length} ${t.shifts + prow.filter((x) => !x.clock_out).length === 1 ? "shift" : "shifts"}`),
+          t.extra ? h("span", null, ": ", h("b", { class: "is-warn" }, hm(t.extra) + " additional")) : null, `, ${t.lunches} ${t.lunches === 1 ? "lunch" : "lunches"}`,
+          flagged ? h("span", null, ", and ", h("b", { class: "is-bad" }, `${flagged} to review`)) : null, "."));
+      const correct = (s) => { const b = h("button", { class: "btn btn-quiet btn-small", type: "button" }, s.reviewed ? "Correct" : "Check"); b.addEventListener("click", () => openFrom(s, b.closest("section"))); return b; };
+      const visual = personView === "week"
+        ? timelineCard(h, [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(personWeek, i)), prow, { title: `${dmy(personWeek).slice(0, 5)} – ${dmy(addDays(personWeek, 6))}`, action: correct, showReasons: true,
+            right: chk ? h("span", { class: "chip chip-pass" }, "✓ Checked by " + (chk.checked_by_name || "management")) : null })
+        : (function () { const sec = h("section", { class: "panel" }); sec.append(calendarGrid(h, month, prow, { onDay: (iso, list) => list.forEach((s) => openFrom(s, sec)) }), h("p", { class: "fineprint" }, "Click a day to correct its shift.")); return sec; })();
+      return [
+        h("p", null, h("a", { href: "#/hours/team/people" }, "‹ People")),
+        head,
+        h("div", { class: "hours-bar" }, viewSwitch(h, [["week", "Week (timeline)"], ["month", "Month (calendar)"]], personView, (v) => { personView = v; redraw(); }),
+          personView === "week" ? weekNav(h, personWeek, (ws) => { personWeek = ws; redraw(); }) : monthNav(ctx, redraw)),
+        visual];
+    }
+
+    const teamTabs = h("nav", { class: "tabs team-tabs", "aria-label": "Team hours" },
+      [["review", "To review"], ["week", "Week grid"], ["today", "Today – all staff"], ["people", "People"], ["month", "Month & payroll"]].map(([k, label]) =>
+        h("a", { href: "#/hours/team/" + k, "aria-current": (sub === k || (sub === "person" && k === "people")) ? "page" : null }, label)));
+    let body;
+    if (sub === "month") body = [guide, nowPanel, monthNav(ctx, redraw),
       h("div", { class: "stat-grid" },
         stat(h, all.shifts, "Shifts"), stat(h, hm(all.worked), "Hours worked"),
         stat(h, hm(all.extra), "Additional hours", all.extra ? "is-warn" : ""), stat(h, all.lunches, "Lunches"), stat(h, review.length, "To review", review.length ? "is-warn" : "")),
-      summary, grid, h("div", { class: "row" }, exportBtn), payPanel, addPanel, kioskPanel, status);
+      summary, grid, h("div", { class: "row" }, exportBtn), payPanel, addPanel, kioskPanel];
+    else if (sub === "week") body = await weekView();
+    else if (sub === "today") body = await todayView();
+    else if (sub === "people") body = await peopleView();
+    else if (sub === "person" && personId) body = await personView_();
+    else body = await reviewView();
+    fill(main, pageHead("Hours", "Review the team’s hours: what needs a decision, the week, today, and each person."),
+      tabs(ctx, "team"), teamTabs, body, status);
   }
 
   // ---------------- Payroll report (management) ----------------

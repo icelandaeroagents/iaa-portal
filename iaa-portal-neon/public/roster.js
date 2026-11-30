@@ -36,7 +36,7 @@
     return h("p", { class: "rot-legend" }, h("span", { class: "rot-dot rot-green" }), "Green shift ", h("span", { class: "rot-dot rot-orange" }), "Orange shift (5-5-4)");
   }
 
-  window.IAARoster = { render: render, homePanel: homePanel };
+  window.IAARoster = { render: render, homePanel: homePanel, nameMatcher: nameMatcher };
   window.IAARotation = { colour: rotation, label: ROTATION_LABEL, legend: rotationLegend, start: ROTATION_START };
 
   // ------------------------------------------------------------------
