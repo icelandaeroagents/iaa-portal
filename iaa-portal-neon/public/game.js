@@ -978,7 +978,7 @@
   function wordGame(main, ctx, def) {
     const { h } = ctx;
     // A chosen word for a particular day, otherwise the next in the mixed list.
-    const CHOSEN = { "2026-11-25": "PITCH", "2026-11-28": "DEICE" };
+    const CHOSEN = { "2026-11-25": "PITCH", "2026-11-28": "DEICE", "2026-11-30": "ICING" };
     const word = CHOSEN[todayIceland()] || WORDS[dayNumber() % WORDS.length], key = "iaa-word4-" + todayIceland() + "-" + ctx.state.profile.id, len = word.length;
     const about = WORD_NOTES[word] ? ` ${word} – ${WORD_NOTES[word]}` : "";
     const area = h("div", { class: "word-game" });
@@ -1108,7 +1108,7 @@
   function riddleGame(main, ctx, def) {
     const { h } = ctx;
     // A chosen riddle for a particular day, otherwise the next in the list.
-    const CHOSEN = { "2026-11-25": 0, "2026-11-28": 16 };
+    const CHOSEN = { "2026-11-25": 0, "2026-11-28": 16, "2026-11-30": 20 };
     const pickIdx = CHOSEN[todayIceland()] !== undefined ? CHOSEN[todayIceland()] : dayNumber() % RIDDLES.length;
     const r = RIDDLES[pickIdx], key = "iaa-riddle4-" + todayIceland() + "-" + ctx.state.profile.id;
     const POINTS = [30, 20, 10], TRIES = 3;
