@@ -961,6 +961,9 @@
     const now = new Date(), next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
     const m = Math.round((next - now) / 60000); return `${Math.floor(m / 60)} h ${m % 60} min`;
   }
+  // Progress saved on this device is per person and per day (update: shared station
+  // devices used to share one saved game). Remove the old date-only entries.
+  try { Object.keys(localStorage).forEach((k) => { if (/^iaa-(word3|riddle3)-/.test(k)) localStorage.removeItem(k); }); } catch (e) { /* storage off */ }
   function store(key, val) { try { if (val === undefined) return JSON.parse(localStorage.getItem(key) || "null"); localStorage.setItem(key, JSON.stringify(val)); } catch (e) { return null; } }
 
   // ==================================================================
@@ -976,7 +979,7 @@
     const { h } = ctx;
     // A chosen word for a particular day, otherwise the next in the mixed list.
     const CHOSEN = { "2026-11-25": "PITCH" };
-    const word = CHOSEN[todayIceland()] || WORDS[dayNumber() % WORDS.length], key = "iaa-word3-" + todayIceland(), len = word.length;
+    const word = CHOSEN[todayIceland()] || WORDS[dayNumber() % WORDS.length], key = "iaa-word4-" + todayIceland() + "-" + ctx.state.profile.id, len = word.length;
     const about = WORD_NOTES[word] ? ` ${word} – ${WORD_NOTES[word]}` : "";
     const area = h("div", { class: "word-game" });
     const { board, status } = shell(main, ctx, def, "Guess today’s aviation word in six tries – it has 5, 6 or 7 letters. Teal: right letter, right place. Amber: in the word, wrong place. Grey: not in the word.", area, null);
@@ -1107,7 +1110,7 @@
     // A chosen riddle for a particular day, otherwise the next in the list.
     const CHOSEN = { "2026-11-25": 0 };
     const pickIdx = CHOSEN[todayIceland()] !== undefined ? CHOSEN[todayIceland()] : dayNumber() % RIDDLES.length;
-    const r = RIDDLES[pickIdx], key = "iaa-riddle3-" + todayIceland();
+    const r = RIDDLES[pickIdx], key = "iaa-riddle4-" + todayIceland() + "-" + ctx.state.profile.id;
     const POINTS = [30, 20, 10], TRIES = 3;
     const area = h("div", { class: "quiz-game riddle-game" });
     const { board, status } = shell(main, ctx, def, "Type your answer. Three tries: 30 points first time, 20 second, 10 third – with a hint after the first miss. 1 point for playing.", area, null);
