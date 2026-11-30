@@ -20,6 +20,7 @@
 
 "use strict";
 
+require("../lib/dates");   // DD/MM/YYYY dates in emails
 const { Pool } = require("pg");
 const nodemailer = require("nodemailer");
 
