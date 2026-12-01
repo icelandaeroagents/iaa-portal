@@ -27,16 +27,26 @@
   // ------------------------------------------------------------------
   // Sections of the portal. Each one lists which roles can see it.
   // ------------------------------------------------------------------
-  // How the menu is grouped. "team-hours" is a direct link to Hours → Team.
+  // How the menu is grouped. Hours → Team is reached from the Hours page (management only).
   const NAV_GROUPS = [
     { label: null, items: ["home"] },
-    { label: "On shift", items: ["hours", "ramp", "roster", "requests", "maintenance"] },
+    { label: "On shift", items: ["hours", "ramp", "roster", "requests", "equipment", "maintenance"] },
     { label: "Safety", items: ["emergency", "reports"] },
-    { label: "Information", items: ["news", "briefings", "manuals", "policies", "equipment"] },
-    { label: "My records", items: ["training", "passes"] },
+    { label: "Information", items: ["news-briefings", "manuals-policies"] },
+    { label: "My records", items: ["training-passes"] },
     { label: "Break", items: ["game"] },
-    { label: "Management", items: ["management", "people", "stations", "team-hours", "backups"] }
+    { label: "Management", items: ["management", "people-settings"] }
   ];
+  // Combined menu entries (December 2026): one menu item, with tabs at the top
+  // of each of its pages to move between them.
+  const NAV_COMBOS = {
+    "news-briefings": { title: "News & briefings", members: ["news", "briefings"] },
+    "manuals-policies": { title: "Manuals & policies", members: ["manuals", "policies"] },
+    "training-passes": { title: "Training & passes", members: ["training", "passes"] },
+    "people-settings": { title: "People & settings", members: ["people", "stations", "backups"] }
+  };
+  const navIds = (id) => (NAV_COMBOS[id] ? NAV_COMBOS[id].members : [id]);
+  let sectionTabs = null;   // { main, el } – tabs shown at the top of a combined page
 
   const MODULES = [
     {
@@ -444,19 +454,30 @@
     );
 
     // The menu, in groups. Pages not listed in a group are shown at the end.
-    const onTeamHours = activeModule.id === "hours" && /^#\/hours\/team/.test(location.hash);
     const link = (href, title, current) =>
       h("li", null, h("a", { href: href, "aria-current": current ? "page" : null }, title));
     const listed = {};
-    NAV_GROUPS.forEach((g) => g.items.forEach((id) => { listed[id] = true; }));
+    NAV_GROUPS.forEach((g) => g.items.forEach((id) => navIds(id).forEach((x) => { listed[x] = true; })));
+    // Tabs for a combined entry, shown at the top of each of its pages.
+    sectionTabs = null;
+    Object.keys(NAV_COMBOS).forEach((key) => {
+      const c = NAV_COMBOS[key];
+      if (c.members.indexOf(activeModule.id) === -1) return;
+      const have = c.members.map((id) => modules.find((x) => x.id === id)).filter(Boolean);
+      if (have.length < 2) return;
+      sectionTabs = { main: main, el: h("nav", { class: "tabs section-tabs", "aria-label": c.title },
+        have.map((m) => h("a", { href: "#/" + m.id, "aria-current": m.id === activeModule.id ? "page" : null }, m.title))) };
+    });
     const sections = NAV_GROUPS.map((g) => {
       const items = g.items.map((id) => {
-        if (id === "team-hours") {
-          return state.profile.role === "management" && modules.some((m) => m.id === "hours")
-            ? link("#/hours/team", "Team hours", onTeamHours) : null;
+        const c = NAV_COMBOS[id];
+        if (c) {
+          const have = c.members.map((x) => modules.find((m) => m.id === x)).filter(Boolean);
+          if (!have.length) return null;
+          return link("#/" + have[0].id, have.length > 1 ? c.title : have[0].title, c.members.indexOf(activeModule.id) !== -1);
         }
         const m = modules.find((x) => x.id === id);
-        return m ? link("#/" + m.id, m.title, m.id === activeModule.id && !(m.id === "hours" && onTeamHours)) : null;
+        return m ? link("#/" + m.id, m.title, m.id === activeModule.id) : null;
       }).filter(Boolean);
       if (!items.length) return null;
       return h("div", { class: "nav-section" }, g.label ? h("p", { class: "nav-group" }, g.label) : null, h("ul", null, items));
@@ -715,7 +736,7 @@
       const st = state.stations.find((s) => s.code === code);
       return st ? `${st.code} – ${st.name}` : code;
     });
-    const navOrder = [].concat.apply([], NAV_GROUPS.map((g) => g.items));
+    const navOrder = [].concat.apply([], NAV_GROUPS.map((g) => [].concat.apply([], g.items.map(navIds))));
     const rank = (id) => { const i = navOrder.indexOf(id); return i === -1 ? 999 : i; };
     const sections = MODULES.filter((m) => m.id !== "home" && m.roles.indexOf(p.role) !== -1 && (!m.show || m.show(p)))
       .sort((a, b) => rank(a.id) - rank(b.id));
@@ -1678,6 +1699,8 @@
   function fill(node) {
     node.replaceChildren();
     appendChildren(node, Array.prototype.slice.call(arguments, 1));
+    // A combined menu entry's tabs stay at the top of its pages.
+    if (sectionTabs && node === sectionTabs.main) node.prepend(sectionTabs.el);
   }
 
   function pageHead(title, intro) {

@@ -2109,3 +2109,6 @@ a.ticker-line:hover { border-color: var(--brand-strong); }
 .ticker-dots i.is-on { background: var(--brand-strong); }
 @media (max-width: 1100px) { .ticker-rel, .ticker-kind { display: none; } }
 @media (max-width: 900px) { .flight-ticker { display: none; } }
+
+/* Tabs at the top of a combined menu entry (e.g. News | Briefings) */
+.section-tabs { margin-bottom: -0.5rem; }
