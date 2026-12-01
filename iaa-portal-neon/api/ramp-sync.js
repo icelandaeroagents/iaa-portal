@@ -105,8 +105,32 @@ async function syncServices() {
   return rows.length;
 }
 
+// A page icon as "name_colour" (arrivals_green, circle_red …), matching the
+// names the calendar sync and ops board use. Emoji icons are kept as they are.
+function iconKey(icon) {
+  if (!icon) return null;
+  if (icon.type === "icon" && icon.icon) return [icon.icon.name, icon.icon.color].filter(Boolean).join("_") || null;
+  if (icon.type === "external" && icon.external && icon.external.url) {
+    const m = String(icon.external.url).match(/\/icons\/([a-z0-9-]+_[a-z]+)\.svg/i);
+    return m ? m[1].toLowerCase() : null;
+  }
+  if (icon.type === "emoji") return icon.emoji || null;
+  return null;
+}
+
+// Whether database update 52 (flights.ready and flights.icon) has been run.
+let hasStatusColumns = null;
+async function statusColumns() {
+  if (hasStatusColumns === null) {
+    const r = await db().query("select count(*)::int as n from information_schema.columns where table_schema = 'public' and table_name = 'flights' and column_name in ('ready', 'icon')");
+    hasStatusColumns = r.rows[0].n === 2;
+  }
+  return hasStatusColumns;
+}
+
 async function syncFlights(from, to) {
   let count = 0; const problems = [];
+  const withStatus = await statusColumns();
   for (const [station, ds] of Object.entries(STATIONS)) {
     const filter = { or: [
       { and: [{ property: "Arrival", date: { on_or_after: from } }, { property: "Arrival", date: { on_or_before: to + "T23:59:59Z" } }] },
@@ -131,6 +155,10 @@ async function syncFlights(from, to) {
          p.Arrival && p.Arrival.date ? p.Arrival.date.start : null, p.Departure && p.Departure.date ? p.Departure.date.start : null,
          (p["Services Provided"] && p["Services Provided"].multi_select || []).map((x) => x.name),
          !!(p["Services complete"] && p["Services complete"].checkbox), text(p["Services checked"]) || null]);
+      if (withStatus) {
+        await db().query("update public.flights set ready = $2, icon = $3 where notion_id = $1",
+          [r.id, !!(p["Ready to Sync"] && p["Ready to Sync"].checkbox), iconKey(r.icon)]);
+      }
       count++;
       } catch (err) { problems.push(`${station} ${name}: ${msg(err)}`); }
     }
@@ -171,7 +199,8 @@ async function pushLogs() {
     const l = q.rows[0]; if (!l) continue;
     try {
       const qty = Number(l.quantity);
-      const line = `${l.registration || l.flight_name} — ${describe(qty, l.service_name, l.unit)}`;   // as the phone page: "N99TP — 2 × Crew Transport"
+      // Shown as a chip under "Services Delivered" on the flight, so no registration: "2 × Crew Transport"
+      const line = describe(qty, l.service_name, l.unit);
       const props = {
         Line: { title: rich(line) },
         Quantity: { number: qty },
