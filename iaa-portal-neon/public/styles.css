@@ -2208,3 +2208,13 @@ a.ticker-line:hover { border-color: var(--brand-strong); }
   .roster-tools .month-label { min-width: 0; flex: 1; }
 }
 @media (max-width: 760px) { .roster-tools .month-label { white-space: nowrap; font-size: 0.95rem; } }
+
+/* Password sign-in (December 2026) */
+.signin-links { display: flex; flex-direction: column; align-items: flex-start; gap: 0.45rem; margin-top: 0.4rem; }
+.signin-links .linkish { font-size: 0.9rem; text-align: left; }
+.pw-box { margin-top: 0.6rem; }
+.pw-box summary { cursor: pointer; font-weight: 600; }
+.pw-box > * + * { margin-top: 0.6rem; }
+.pw-step { display: flex; flex-direction: column; gap: 0.6rem; max-width: 22rem; }
+.pw-step[hidden] { display: none; }
+.signin-card .field[hidden], .signin-links [hidden], .signin-card p[hidden] { display: none; }

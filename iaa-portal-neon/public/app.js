@@ -593,7 +593,9 @@
     }
 
     if (methods.indexOf("email") !== -1) {
-      parts.push(state.signin.step === "code" ? codeForm(status) : emailForm(status, methods.indexOf("google") !== -1));
+      parts.push(state.signin.step === "code" ? codeForm(status)
+        : state.signin.step === "reset" ? resetForm(status)
+        : passwordForm(status));
     }
 
     return h(
@@ -609,6 +611,104 @@
         status
       )
     );
+  }
+
+  // Shared accounts that sign in with an emailed code only – never a password.
+  const CODE_ONLY = ["admin@iaa.is", "ops@iaa.is"];
+  const isCodeOnly = (email) => CODE_ONLY.indexOf(String(email || "").trim().toLowerCase()) !== -1;
+
+  // Sign in with email and password (December 2026). Setting a password the first
+  // time and resetting a forgotten one both use a 6-digit code sent to the email.
+  function passwordForm(status) {
+    const email = h("input", { id: "signin-email", type: "email", name: "email", autocomplete: "username", required: true, placeholder: "you@example.com", value: state.signin.email });
+    const pw = h("input", { id: "signin-password", type: "password", name: "password", autocomplete: "current-password", required: true });
+    const submit = h("button", { class: "btn", type: "submit" }, "Sign in");
+    const address = () => email.value.trim().toLowerCase();
+    async function sendCode(type, button) {
+      if (!address()) { setStatus(status, "Enter your email first.", true); email.focus(); return; }
+      button.disabled = true; setStatus(status, "Sending…");
+      const { error } = await db.auth.emailOtp.sendVerificationOtp({ email: address(), type: type });
+      button.disabled = false;
+      if (error) { setStatus(status, friendlyAuthError(error), true); return; }
+      state.signin = { step: type === "forget-password" ? "reset" : "code", email: address() };
+      saveSignin();
+      state.message = { text: `We sent a 6-digit code to ${address()}. It can take a minute to arrive.`, isError: false };
+      render();
+    }
+    const forgot = h("button", { class: "linkish", type: "button" }, "Forgot your password, or setting one for the first time?");
+    forgot.addEventListener("click", () => sendCode(isCodeOnly(address()) ? "sign-in" : "forget-password", forgot));
+    const codeInstead = h("button", { class: "linkish", type: "button" }, "Email me a sign-in code instead");
+    codeInstead.addEventListener("click", () => sendCode("sign-in", codeInstead));
+    const pwField = h("div", { class: "field" }, h("label", { for: "signin-password" }, "Password"), pw);
+    const sharedNote = h("p", { class: "fineprint", hidden: true }, "This is a shared account: it signs in with a code emailed to the address, not a password.");
+    const fit = () => {
+      const shared = isCodeOnly(address());
+      pwField.hidden = shared; pw.required = !shared; forgot.hidden = shared; codeInstead.hidden = shared; sharedNote.hidden = !shared;
+      submit.textContent = shared ? "Email me a sign-in code" : "Sign in";
+    };
+    email.addEventListener("input", fit);
+    setTimeout(fit, 0);
+    return h("form", {
+        onsubmit: async function (e) {
+          e.preventDefault();
+          if (isCodeOnly(address())) { sendCode("sign-in", submit); return; }
+          if (!address() || !pw.value) return;
+          submit.disabled = true; setStatus(status, "Signing in…");
+          const { error } = await db.auth.signIn.email({ email: address(), password: pw.value });
+          submit.disabled = false;
+          if (error) { setStatus(status, friendlyAuthError(error), true); return; }
+          state.signin = { step: "email", email: "" }; saveSignin();
+          await refreshSession();
+          if (!state.user) setStatus(status, "You were signed in, but this browser didn’t keep it. Open the portal in Safari or Chrome and try again.", true);
+        }
+      },
+      h("div", { class: "field" }, h("label", { for: "signin-email" }, "Email"), email),
+      pwField, sharedNote,
+      submit,
+      h("div", { class: "signin-links" }, forgot, codeInstead));
+  }
+
+  // Enter the emailed code and a new password, then sign in with it.
+  function resetForm(status) {
+    const code = h("input", { id: "reset-code", type: "text", inputmode: "numeric", autocomplete: "one-time-code", required: true, maxlength: "10", placeholder: "123456" });
+    const pw1 = h("input", { id: "reset-pw1", type: "password", autocomplete: "new-password", required: true });
+    const pw2 = h("input", { id: "reset-pw2", type: "password", autocomplete: "new-password", required: true });
+    const submit = h("button", { class: "btn", type: "submit" }, "Save password and sign in");
+    const resend = h("button", { class: "btn btn-quiet btn-small", type: "button" }, "Send a new code");
+    resend.addEventListener("click", async () => {
+      resend.disabled = true;
+      const { error } = await db.auth.emailOtp.sendVerificationOtp({ email: state.signin.email, type: "forget-password" });
+      resend.disabled = false;
+      if (error) setStatus(status, friendlyAuthError(error), true); else setStatus(status, "We sent a new code. Use the newest email.", false, true);
+    });
+    const back = h("button", { class: "btn btn-quiet btn-small", type: "button" }, "Back");
+    back.addEventListener("click", () => { state.signin = { step: "email", email: state.signin.email }; saveSignin(); render(); });
+    setTimeout(() => code.focus(), 0);
+    return h("form", {
+        onsubmit: async function (e) {
+          e.preventDefault();
+          const otp = code.value.replace(/\s+/g, "");
+          if (pw1.value.length < 8) { setStatus(status, "Use at least 8 characters for your password.", true); return; }
+          if (pw1.value !== pw2.value) { setStatus(status, "The two passwords don’t match.", true); return; }
+          const email = state.signin.email;
+          if (isCodeOnly(email)) { setStatus(status, "This shared account doesn’t use a password. Use a sign-in code.", true); return; }
+          submit.disabled = true; setStatus(status, "Saving your password…");
+          const r = await db.auth.emailOtp.resetPassword({ email: email, otp: otp, password: pw1.value });
+          if (r.error) { submit.disabled = false; setStatus(status, friendlyAuthError(r.error), true); return; }
+          const s2 = await db.auth.signIn.email({ email: email, password: pw1.value });
+          submit.disabled = false;
+          state.signin = { step: "email", email: email }; saveSignin();
+          if (s2.error) { state.message = { text: "Your password is saved. Sign in with it now.", isError: false }; render(); return; }
+          state.signin = { step: "email", email: "" }; saveSignin();
+          await refreshSession();
+        }
+      },
+      h("p", null, `Enter the code we sent to ${state.signin.email}, then choose a password (at least 8 characters).`),
+      h("div", { class: "field" }, h("label", { for: "reset-code" }, "Code from the email"), code),
+      h("div", { class: "field" }, h("label", { for: "reset-pw1" }, "New password"), pw1),
+      h("div", { class: "field" }, h("label", { for: "reset-pw2" }, "New password again"), pw2),
+      submit,
+      h("div", { class: "row" }, resend, back));
   }
 
   function emailForm(status, quiet) {
@@ -892,9 +992,45 @@
           h("div", { class: "field" }, h("label", { for: "my-title" }, "Job title"), titleInput),
           nameSave
         ),
-        nameStatus
+        nameStatus,
+        isCodeOnly(p.email) ? null : passwordBox(p.email)
       )
     );
+  }
+
+  // Set or change your password: a code is emailed to you first, so only the
+  // owner of the email can change it.
+  function passwordBox(email) {
+    const msg = h("p", { class: "status", role: "status" });
+    const code = h("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "10", placeholder: "123456", "aria-label": "Code from the email" });
+    const pw1 = h("input", { type: "password", autocomplete: "new-password", "aria-label": "New password" });
+    const pw2 = h("input", { type: "password", autocomplete: "new-password", "aria-label": "New password again" });
+    const save = h("button", { class: "btn", type: "button" }, "Save password");
+    const step2 = h("div", { class: "pw-step", hidden: true },
+      h("div", { class: "field" }, h("label", null, "Code from the email"), code),
+      h("div", { class: "field" }, h("label", null, "New password (at least 8 characters)"), pw1),
+      h("div", { class: "field" }, h("label", null, "New password again"), pw2), save);
+    const send = h("button", { class: "btn btn-quiet", type: "button" }, "Email me a code");
+    send.addEventListener("click", async () => {
+      send.disabled = true; setStatus(msg, "Sending…");
+      const { error } = await db.auth.emailOtp.sendVerificationOtp({ email: email, type: "forget-password" });
+      send.disabled = false;
+      if (error) { setStatus(msg, friendlyAuthError(error), true); return; }
+      step2.hidden = false; send.textContent = "Send a new code";
+      setStatus(msg, `We sent a 6-digit code to ${email}.`, false, true); code.focus();
+    });
+    save.addEventListener("click", async () => {
+      if (pw1.value.length < 8) { setStatus(msg, "Use at least 8 characters for your password.", true); return; }
+      if (pw1.value !== pw2.value) { setStatus(msg, "The two passwords don’t match.", true); return; }
+      save.disabled = true; setStatus(msg, "Saving…");
+      const r = await db.auth.emailOtp.resetPassword({ email: email, otp: code.value.replace(/\s+/g, ""), password: pw1.value });
+      if (r.error) { save.disabled = false; setStatus(msg, friendlyAuthError(r.error), true); return; }
+      await db.auth.signIn.email({ email: email, password: pw1.value });   // stay signed in on this device
+      save.disabled = false; step2.hidden = true; code.value = pw1.value = pw2.value = "";
+      setStatus(msg, "Password saved. Next time you can sign in with your email and this password.", false, true);
+    });
+    return h("details", { class: "pw-box" }, h("summary", null, "Set or change your password"),
+      h("p", { class: "fineprint" }, "We email you a code first, so only you can change it."), send, step2, msg);
   }
 
   // Shared helpers handed to the section files (training.js, reports.js, briefings.js).
@@ -1849,6 +1985,14 @@
     }
     if (/INVALID_OTP|OTP_EXPIRED/i.test(code) || /invalid otp|expired/i.test(message)) {
       return "That code is wrong or has expired. Check the newest email, or request a new code.";
+    }
+    if (/INVALID_EMAIL_OR_PASSWORD/i.test(code) || /invalid email or password/i.test(message)) {
+      return "That email and password don’t match. Check them, or use “Forgot your password?” to set a new one.";
+    }
+    if (/PASSWORD_TOO_SHORT/i.test(code) || /password.*short/i.test(message)) return "Use at least 8 characters for your password.";
+    if (/PASSWORD_TOO_LONG/i.test(code)) return "That password is too long.";
+    if (/not enabled|disabled|EMAIL_PASSWORD/i.test(message + " " + code) && /password|email/i.test(message)) {
+      return "Password sign-in isn’t switched on yet. Use “Email me a sign-in code instead” for now.";
     }
     if (code === 429 || /rate limit/i.test(message)) {
       return "Too many sign-in emails were sent. Wait a few minutes and try again.";
