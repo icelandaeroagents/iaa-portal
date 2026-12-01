@@ -1170,7 +1170,9 @@
       rep.list.length ? h("div", { class: "row" }, dl) : null);
   }
 
-  function exportPayroll(rep, pm, per) {
+  // The Excel tool loads on first use (lazy.js).
+  function exportPayroll(rep, pm, per) { return window.IAALoad.run("excel", () => exportPayrollNow(rep, pm, per)); }
+  function exportPayrollNow(rep, pm, per) {
     if (!window.XLSX) { alert("The Excel library didn’t load – reload the page."); return; }
     const aoa = [
       [`Iceland Aero Agents – payroll report – ${monthLabel(pm)}`],
@@ -1234,7 +1236,8 @@
   }
 
   // ---------------- Excel export ----------------
-  function exportMonth(rows, ids, byPerson, nameOf) {
+  function exportMonth(rows, ids, byPerson, nameOf) { return window.IAALoad.run("excel", () => exportMonthNow(rows, ids, byPerson, nameOf)); }
+  function exportMonthNow(rows, ids, byPerson, nameOf) {
     if (!window.XLSX) { alert("The Excel library didn’t load – reload the page."); return; }
     const done = rows.filter((s) => s.clock_out);
     const summary = ids.filter((id) => totals(byPerson[id]).shifts).map((id) => {

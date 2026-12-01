@@ -618,7 +618,9 @@
     );
   }
 
-  function certPdf(c, msg, ctx) {
+  // The PDF maker loads on first use (lazy.js).
+  function certPdf(c, msg, ctx) { return window.IAALoad.run("pdf", () => certPdfNow(c, msg, ctx), (m) => ctx.setStatus(msg, m, true)); }
+  function certPdfNow(c, msg, ctx) {
     try {
       const jsPDF = window.jspdf && window.jspdf.jsPDF;
       if (!jsPDF) throw new Error("PDF library missing");
@@ -822,7 +824,8 @@
     );
   }
 
-  function transcriptPdf(rec, msg, ctx) {
+  function transcriptPdf(rec, msg, ctx) { return window.IAALoad.run("pdf", () => transcriptPdfNow(rec, msg, ctx), (m) => ctx.setStatus(msg, m, true)); }
+  function transcriptPdfNow(rec, msg, ctx) {
     try {
       const jsPDF = window.jspdf && window.jspdf.jsPDF;
       if (!jsPDF) throw new Error("PDF library missing");

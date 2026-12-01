@@ -374,6 +374,7 @@
       try {
         setStatus(status, "Reading the roster…");
         const buf = await file.arrayBuffer();
+        await window.IAALoad.load("excel");     // the Excel tool loads on first use
         const sheets = P.readWorkbook(window.XLSX, new Uint8Array(buf)).map(function (sh) {
           const blocks = P.blocks(sh.rows, sh.flags);
           return { name: sh.name, label: sh.name.trim(), blocks: blocks, include: blocks.some((b) => b.dates.indexOf(today) !== -1) || false };

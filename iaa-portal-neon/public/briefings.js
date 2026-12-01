@@ -313,6 +313,7 @@
   async function prepare(file) {
     if (!/\.docx$/i.test(file.name)) throw new Error("Only Word .docx files can be uploaded");
     const buf = await file.arrayBuffer();
+    await window.IAALoad.load("word");          // the Word converter loads on first use
     const result = await window.mammoth.convertToHtml({ arrayBuffer: buf });
     const m = C.meta(result.value, file.name);
     const html = C.clean(result.value);
@@ -397,18 +398,22 @@
       publish.disabled = true;
       let done = 0;
       const failed = [];
+      const publishedIds = [];
       for (const p of pending.slice()) {
         setStatus(status, `Publishing #${p.issueNo} (${done + failed.length + 1} of ${pending.length})…`);
-        const { error } = await ctx.db.from("briefings").upsert({
+        const { data: saved, error } = await ctx.db.from("briefings").upsert({
           issue_no: p.issueNo,
           issue_date: p.issueDate,
           sections: p.sections,
           html: p.html,
           docx: p.docx,
           docx_name: p.fileName
-        }, { onConflict: "issue_no" });
+        }, { onConflict: "issue_no" }).select("id");
         if (error) failed.push(`#${p.issueNo}: ${error.message}`);
-        else { done += 1; pending = pending.filter((x) => x !== p); }
+        else {
+          done += 1; pending = pending.filter((x) => x !== p);
+          (Array.isArray(saved) ? saved : saved ? [saved] : []).forEach((r) => { if (r && r.id) publishedIds.push(r.id); });
+        }
       }
       if (done) await ctx.logEvent("briefings_published", { count: done });
       if (failed.length) {
@@ -417,7 +422,19 @@
         draw();
         return;
       }
-      notice = { text: done === 1 ? "Briefing published." : `${done} briefings published.` };
+      // Email new briefings now (the server sends each one once, and only if
+      // it is dated within the last 10 days). The 10-minute sweep is the backup.
+      let emailedTo = 0, emailed = 0;
+      for (const id of publishedIds) {
+        try {
+          const r = await fetch("/api/staff-notify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "briefing", id: id }) });
+          const res = ((await r.json().catch(() => ({}))).results || [])[0] || {};
+          if (res.status === "sent") { emailed += 1; emailedTo = Math.max(emailedTo, res.to || 0); }
+        } catch (e) { /* the sweep will send it */ }
+      }
+      notice = { text: (done === 1 ? "Briefing published." : `${done} briefings published.`) +
+        (emailed ? ` Emailed to ${emailedTo} ${emailedTo === 1 ? "person" : "people"} with a link to read and confirm it.`
+          : " New briefings dated within the last 10 days are emailed to everyone within a few minutes.") };
       go("#/briefings");
     });
 

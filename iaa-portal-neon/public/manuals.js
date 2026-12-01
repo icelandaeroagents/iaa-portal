@@ -232,6 +232,7 @@
       try {
         setStatus(status, "Reading " + file.name + "…");
         const buf = await file.arrayBuffer();
+        await window.IAALoad.load("word");      // the Word converter loads on first use
         const result = await window.mammoth.convertToHtml({ arrayBuffer: buf });
         const html = result.value.replace(/<p>(\s|&nbsp;)*<\/p>/g, "");
         const text = html.replace(/<[^>]+>/g, " ");

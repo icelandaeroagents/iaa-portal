@@ -169,7 +169,9 @@
         : h("p", { class: "empty" }, histShow === "approved" ? "No approved swaps in this period." : "No swap requests in this period."));
   }
 
-  function exportHistory(rows) {
+  // The Excel tool loads on first use (lazy.js).
+  function exportHistory(rows) { return window.IAALoad.run("excel", () => exportHistoryNow(rows)); }
+  function exportHistoryNow(rows) {
     if (!window.XLSX) { alert("The Excel library didn’t load – reload the page."); return; }
     const day = (d) => (d ? String(d).slice(0, 10) : "");
     const data = rows.map((s) => ({
