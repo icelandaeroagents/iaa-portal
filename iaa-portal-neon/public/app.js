@@ -56,6 +56,13 @@
       render: renderHome
     },
     {
+      id: "more",
+      title: "More",
+      roles: ALL_ROLES,
+      hidden: true,            // the phone's More page: not in the computer menu or Home's list
+      render: renderMore
+    },
+    {
       id: "emergency",
       title: "Emergency",
       description: "Emergency numbers and first actions for each station.",
@@ -482,7 +489,7 @@
       if (!items.length) return null;
       return h("div", { class: "nav-section" }, g.label ? h("p", { class: "nav-group" }, g.label) : null, h("ul", null, items));
     });
-    const others = modules.filter((m) => !listed[m.id]);
+    const others = modules.filter((m) => !listed[m.id] && !m.hidden);
     if (others.length) {
       sections.push(h("div", { class: "nav-section" }, h("ul", null, others.map((m) => link("#/" + m.id, m.title, m.id === activeModule.id)))));
     }
@@ -518,7 +525,14 @@
       )
     );
 
-    return h("div", { class: "shell" }, topbar, nav, main);
+    // Phones: a bottom bar with the four most-used pages and More.
+    const inBar = [["home", "Home"], ["hours", "Hours"], ["ramp", "Ramp"], ["roster", "Roster"]].filter(([id]) => modules.some((m) => m.id === id));
+    const onBar = inBar.some(([id]) => id === activeModule.id);
+    const bottom = h("nav", { class: "bottom-bar", "aria-label": "Main" },
+      inBar.map(([id, label]) => h("a", { href: "#/" + id, "aria-current": id === activeModule.id ? "page" : null }, barIcon(id), h("span", null, label))),
+      h("a", { href: "#/more", "aria-current": onBar ? null : "page" }, barIcon("more"), h("span", null, "More")));
+
+    return h("div", { class: "shell", "data-page": activeModule.id }, topbar, nav, main, bottom);
   }
 
   // ---------- Sign-in ----------
@@ -719,6 +733,45 @@
 
   // ---------- Home ----------
 
+  // Line icons for the phone's bottom bar (SVG, built with the SVG namespace).
+  function barIcon(name) {
+    const P = {
+      home: "M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+      hours: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",
+      ramp: "M2 16l20-6-2-3-6 2-5-5H7l3 6-5 1.5L3 9H1l1 7z",
+      roster: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4",
+      more: "M5 12h.01M12 12h.01M19 12h.01"
+    };
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    [["width", "24"], ["height", "24"], ["viewBox", "0 0 24 24"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", name === "more" ? "3.2" : "1.9"],
+      ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["aria-hidden", "true"]].forEach(([k, v]) => svg.setAttribute(k, v));
+    const path = document.createElementNS(NS, "path"); path.setAttribute("d", P[name] || P.more); svg.appendChild(path);
+    return svg;
+  }
+
+  // The phone's More page: the rest of the menu, your details, Day/Night and Sign out.
+  function renderMore(main) {
+    const p = state.profile;
+    const allowed = MODULES.filter((m) => !m.hidden && m.roles.indexOf(p.role) !== -1 && (!m.show || m.show(p)));
+    const onBar = ["home", "hours", "ramp", "roster"];
+    const groups = NAV_GROUPS.map((g) => {
+      const items = g.items.filter((id) => onBar.indexOf(id) === -1).map((id) => {
+        const c = NAV_COMBOS[id];
+        const have = navIds(id).map((x) => allowed.find((m) => m.id === x)).filter(Boolean);
+        if (!have.length) return null;
+        return h("a", { class: "more-row", href: "#/" + have[0].id }, c && have.length > 1 ? c.title : have[0].title, h("span", { "aria-hidden": "true" }, "›"));
+      }).filter(Boolean);
+      return items.length ? h("div", { class: "more-group" }, g.label ? h("p", { class: "nav-group" }, g.label) : null, h("div", { class: "panel more-list" }, items)) : null;
+    }).filter(Boolean);
+    const initials = String(p.full_name || p.email || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+    const me = h("section", { class: "panel more-me" },
+      h("div", { class: "more-me-top" }, h("span", { class: "person-avatar", "aria-hidden": "true" }, initials),
+        h("div", null, h("b", null, p.full_name || p.email), h("span", { class: "sub" }, [ROLE_LABELS[p.role], (p.station_codes || []).join(" · ")].filter(Boolean).join(" · ")))),
+      themeSwitch(), signOutButton());
+    fill(main, pageHead("More"), groups, me);
+  }
+
   // A "Needs attention" row: "2 management actions are overdue" becomes
   // "Management actions are overdue" with a count badge (red when overdue).
   function attnItem(href, text) {
@@ -738,7 +791,7 @@
     });
     const navOrder = [].concat.apply([], NAV_GROUPS.map((g) => [].concat.apply([], g.items.map(navIds))));
     const rank = (id) => { const i = navOrder.indexOf(id); return i === -1 ? 999 : i; };
-    const sections = MODULES.filter((m) => m.id !== "home" && m.roles.indexOf(p.role) !== -1 && (!m.show || m.show(p)))
+    const sections = MODULES.filter((m) => m.id !== "home" && !m.hidden && m.roles.indexOf(p.role) !== -1 && (!m.show || m.show(p)))
       .sort((a, b) => rank(a.id) - rank(b.id));
 
     const nameInput = h("input", { id: "my-name", type: "text", autocomplete: "name", value: p.full_name || "" });
@@ -773,7 +826,7 @@
     fill(
       main,
       hero,
-      h("div", { class: "home-grid" }, roster, attention, toRead, latest),
+      h("div", { class: "home-grid" }, window.IAATicker && window.IAATicker.card ? window.IAATicker.card(sectionCtx()) : null, roster, attention, toRead, latest),
 
       !myStations.length
         ? h("p", { class: "notice" }, "You haven’t been given a station yet. Management will add you to one.")
@@ -1699,6 +1752,11 @@
   function fill(node) {
     node.replaceChildren();
     appendChildren(node, Array.prototype.slice.call(arguments, 1));
+    // Tables that turn into cards on phones: each cell gets its column name.
+    node.querySelectorAll("table.cards-on-phone").forEach((t) => {
+      const heads = Array.from(t.querySelectorAll("thead th")).map((th) => th.textContent.trim());
+      t.querySelectorAll("tbody tr").forEach((tr) => Array.from(tr.children).forEach((td, i) => { if (heads[i]) td.setAttribute("data-label", heads[i]); }));
+    });
     // A combined menu entry's tabs stay at the top of its pages.
     if (sectionTabs && node === sectionTabs.main) node.prepend(sectionTabs.el);
   }

@@ -115,5 +115,32 @@
     refreshTimer = setInterval(() => { if (document.visibilityState === "visible") load(ctx).then(show); }, REFRESH_MS);
   }
 
-  window.IAATicker = { mount: mount };
+  // A card for Home on phones: every airport's next arrival and departure at once.
+  function card(ctx) {
+    const h = ctx.h;
+    const body = h("div", { class: "nf-list" }, h("p", { class: "empty" }, "Loading flights…"));
+    const sec = h("section", { class: "panel phone-only next-flights", "aria-labelledby": "nf-h" },
+      h("div", { class: "nf-head" }, h("h2", { id: "nf-h" }, "Next flights"), h("a", { href: "#/ramp" }, "Ramp ›")), body);
+    const draw = () => {
+      const mine = (ctx.state.profile.station_codes || []).filter((s) => STATIONS.indexOf(s) !== -1);
+      const list = items(mine.length ? mine : STATIONS);
+      body.replaceChildren();
+      if (!list.length) { body.append(h("p", { class: "empty" }, "No upcoming flights.")); return; }
+      list.forEach((it) => {
+        const f = it.f, reg = f.registration || String(f.name || "Flight").split("/")[0].trim();
+        const place = it.kind === "arr" ? (icao(f.origin) ? "from " + icao(f.origin) : "") : (icao(f.destination) ? "to " + icao(f.destination) : "");
+        const r = rel(it.t), onGround = it.kind === "dep" && PHASE[f.icon] === "landed";
+        body.append(h("a", { class: "nf-row", href: "#/ramp/" + f.id },
+          h("span", { class: "ticker-st" }, it.st),
+          h("b", { class: "nf-time ticker-" + it.kind }, (it.kind === "arr" ? "↓ " : "↑ ") + when(it.t)),
+          h("span", { class: "nf-what" }, h("b", null, reg), " ", [f.aircraft_type, place].filter(Boolean).join(" ")),
+          onGround ? h("span", { class: "ticker-tag is-ground" }, "On ground") : r ? h("span", { class: "ticker-rel" }, r) : null));
+      });
+    };
+    if (flights) draw();
+    load(ctx).then(draw);
+    return sec;
+  }
+
+  window.IAATicker = { mount: mount, card: card };
 })();

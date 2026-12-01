@@ -153,7 +153,7 @@
 
     const list = items.length
       ? h("div", { class: "table-wrap" },
-          h("table", null,
+          h("table", { class: "cards-on-phone" },
             h("thead", null, h("tr", null, h("th", null, "Pass or certificate"), h("th", null, "Expires"), h("th", null, "Status"), h("th", null, ""))),
             h("tbody", null, rows)))
       : h("p", { class: "empty" }, "Nothing added yet. Add your airport passes, permits and certificates so you’re reminded before they expire.");
@@ -188,7 +188,7 @@
       h("td", null, fmt(c.expires_on) || "–"),
       h("td", null, statusChip(h, c.expires_on)),
       h("td", null, h("button", { class: "btn btn-quiet btn-small", type: "button", onclick: function () { showEveryone(main, ctx, c); } }, "Edit")));
-    const table = (rows) => h("div", { class: "table-wrap" }, h("table", null,
+    const table = (rows) => h("div", { class: "table-wrap" }, h("table", { class: "cards-on-phone" },
       h("thead", null, h("tr", null, h("th", null, "Person"), h("th", null, "Pass or certificate"), h("th", null, "Expires"), h("th", null, "Status"), h("th", null, ""))),
       h("tbody", null, rows.map(row))));
 

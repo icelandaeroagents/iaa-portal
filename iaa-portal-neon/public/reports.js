@@ -196,7 +196,7 @@
               { class: "table-wrap" },
               h(
                 "table",
-                null,
+                { class: "cards-on-phone" },
                 h("thead", null, h("tr", null, h("th", null, "Report"), h("th", null, "Date and time"), h("th", null, "Type"), h("th", null, "Station"), h("th", null, "Severity"), h("th", null, "Status"))),
                 h("tbody", null, rows)
               )

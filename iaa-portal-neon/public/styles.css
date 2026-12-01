@@ -2112,3 +2112,76 @@ a.ticker-line:hover { border-color: var(--brand-strong); }
 
 /* Tabs at the top of a combined menu entry (e.g. News | Briefings) */
 .section-tabs { margin-bottom: -0.5rem; }
+
+/* =====================================================================
+   Phone layout (December 2026): bottom bar, slim flight strip, More page,
+   tables as cards. Computers are unchanged.
+   ===================================================================== */
+.bottom-bar, .phone-only { display: none; }
+.more-group { display: flex; flex-direction: column; gap: 0.4rem; }
+.more-group .nav-group { margin: 0.4rem 0.25rem 0; }
+.more-list { padding: 0.2rem 1rem; gap: 0; }
+.more-row { display: flex; justify-content: space-between; align-items: center; min-height: 3rem; color: var(--ink); text-decoration: none; font-size: 1.02rem; font-weight: 500; }
+.more-row + .more-row { border-top: 1px solid var(--line); }
+.more-row span { color: var(--muted); }
+.more-me { gap: 0.9rem; }
+.more-me-top { display: flex; align-items: center; gap: 0.8rem; }
+.more-me-top b { display: block; }
+.more-me .theme-switch { margin: 0; padding: 0; }
+.more-me .theme-switch .seg { margin: 0; display: flex; }
+.more-me .theme-switch .seg button { flex: 1; min-height: 2.6rem; }
+.next-flights { gap: 0.5rem; }
+.nf-head { display: flex; justify-content: space-between; align-items: baseline; }
+.nf-head h2 { font-size: 1rem; }
+.nf-list { display: flex; flex-direction: column; }
+.nf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.55rem; padding: 0.6rem 0; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; font-size: 0.92rem; }
+.nf-row:first-child { border-top: 0; }
+.nf-time { font-variant-numeric: tabular-nums; }
+.nf-time.ticker-arr { color: var(--brand-strong); }
+.nf-time.ticker-dep { color: var(--wait-ink); }
+.nf-what { flex: 1; min-width: 8rem; }
+
+@media (max-width: 760px) {
+  /* The bottom bar replaces the menu strip; name, Day/Night and Sign out live in More */
+  .sidenav { display: none; }
+  .topbar .user-menu { display: none; }
+  .bottom-bar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--chrome); border-top: 1px solid var(--chrome-line); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .bottom-bar a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 0.15rem; padding: 0.45rem 0 0.4rem; color: var(--muted); text-decoration: none; font-size: 0.7rem; font-weight: 500; min-height: 3.4rem; justify-content: center; }
+  .bottom-bar a[aria-current="page"] { color: var(--brand-strong); font-weight: 700; }
+  .main { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
+
+  /* Header: logo and airports, then the slim flight strip (not on Home) */
+  .topbar { flex-wrap: wrap; row-gap: 0.4rem; padding-bottom: 0; }
+  .topbar .station-board { margin-left: auto; }
+  .flight-ticker { display: flex; order: 5; flex: 1 0 100%; margin: 0 -1rem; padding: 0.4rem 1rem; background: var(--field); border-top: 1px solid var(--chrome-line); justify-content: flex-start; }
+  .shell[data-page="home"] .flight-ticker { display: none; }
+  .shell[data-page="home"] .topbar { padding-bottom: 0.7rem; }
+  .flight-ticker .ticker-line { border: 0; background: none; padding: 0; flex: 1; min-width: 0; font-size: 0.82rem; }
+  .flight-ticker .ticker-kind, .flight-ticker .ticker-rel { display: none; }
+  .phone-only { display: flex; }
+
+  /* Bigger tap targets */
+  .btn { min-height: 2.75rem; }
+  .btn-small { min-height: 2.4rem; }
+
+  /* List tables become cards */
+  table.cards-on-phone, table.cards-on-phone tbody, table.cards-on-phone tr, table.cards-on-phone td { display: block; width: 100%; box-sizing: border-box; }
+  table.cards-on-phone thead { display: none; }
+  table.cards-on-phone tr { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 0.65rem 0.85rem; margin-bottom: 0.6rem; }
+  table.cards-on-phone td { border: 0 !important; padding: 0.22rem 0 !important; text-align: left !important; background: none !important; }
+  table.cards-on-phone td[data-label]::before { content: attr(data-label); display: block; font-size: 0.72rem; font-weight: 600; color: var(--muted); }
+  table.cards-on-phone td:empty { display: none; }
+  .table-wrap:has(> table.cards-on-phone) { overflow: visible; }
+}
+@media (max-width: 760px) {
+  .topbar .brand img { height: 30px; width: auto; }
+  .topbar .brand-portal { display: none; }
+  .topbar .station-board { flex-wrap: nowrap; gap: 0.25rem; }
+  .topbar .plate { padding: 0.18rem 0.5rem; font-size: 0.72rem; }
+  .more-group .nav-group { display: block; }
+  .tl-row, .tl-row.has-act, .td-row { column-gap: 0.5rem; }
+  .tl-row > .tl-day, .tl-row > span:first-child { flex-basis: 3.4rem; font-size: 0.82rem; white-space: normal; }
+  .tl-row > .tl-total, .tl-row > span:nth-child(3) { flex-basis: 3.8rem; }
+  .tl-row > .tl-track { min-width: 5rem; }
+}
+@media (max-width: 760px) { .topbar .station-board { order: 1; width: auto; flex: 0 0 auto; margin-left: auto; } }

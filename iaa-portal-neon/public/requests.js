@@ -123,7 +123,7 @@
     // My requests
     const mineStatus = h("p", { class: "status", role: "status" });
     const mineTable = mine.length
-      ? h("div", { class: "table-wrap" }, h("table", null,
+      ? h("div", { class: "table-wrap" }, h("table", { class: "cards-on-phone" },
           h("thead", null, h("tr", null, h("th", null, "Dates"), h("th", null, "Type"), h("th", null, "Status"), h("th", null, ""))),
           h("tbody", null, mine.map((l) => h("tr", null,
             h("td", null, range(l.start_date, l.end_date), l.note ? h("span", { class: "sub" }, l.note) : null),
@@ -143,7 +143,7 @@
       ? h("section", { class: "panel panel-attention", "aria-labelledby": "lp-h" },
           h("h2", { id: "lp-h" }, `Waiting for a decision: ${pending.length}`),
           pending.length
-            ? h("div", { class: "table-wrap" }, h("table", null,
+            ? h("div", { class: "table-wrap" }, h("table", { class: "cards-on-phone" },
                 h("thead", null, h("tr", null, h("th", null, "Person"), h("th", null, "Dates"), h("th", null, "Type"), h("th", null, "Note to them"), h("th", null, ""))),
                 h("tbody", null, pending.map(function (l) {
                   const dn = h("input", { type: "text", placeholder: "Optional", "aria-label": "Note for " + nameOf(l.profile_id) });
@@ -291,7 +291,7 @@
       h("section", { class: "panel" },
         h("div", { class: "row" }, h("h2", null, "Requests"), h("div", { class: "field" }, h("label", { for: "s-filter" }, "Show"), filter)),
         shown.length
-          ? h("div", { class: "table-wrap" }, h("table", null,
+          ? h("div", { class: "table-wrap" }, h("table", { class: "cards-on-phone" },
               h("thead", null, h("tr", null, h("th", null, "No."), h("th", null, "Request"), h("th", null, "Station"), h("th", null, "Status"), h("th", null, ""))),
               h("tbody", null, rows)))
           : h("p", { class: "empty" }, "Nothing here."),

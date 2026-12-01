@@ -156,7 +156,7 @@
     return h("section", { class: "panel", "aria-labelledby": "sw-hist" },
       h("h2", { id: "sw-hist" }, `Swap history (${rows.length})`),
       h("div", { class: "row" }, show, period, rows.length ? dl : null),
-      rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "mgmt-table sw-history" },
+      rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "mgmt-table sw-history cards-on-phone" },
         h("thead", null, h("tr", null, ["Asked", "Swap", "What changed", "Status", "Colleague answered", "Decided", "Roster editor"].map((x) => h("th", null, x)))),
         h("tbody", null, rows.map((s) => h("tr", null,
           h("td", null, stamp(s.created_at)),

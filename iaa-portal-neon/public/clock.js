@@ -401,7 +401,7 @@
     const t = totals(rows);
     const status = h("p", { class: "status", role: "status" });
 
-    const table = rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "mgmt-table clock-table" },
+    const table = rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "mgmt-table clock-table cards-on-phone" },
       h("thead", null, h("tr", null, ["Date", "In", "Out", "Lunch", "Worked", "Additional", "Location", "Note to management"].map((x) => h("th", null, x)))),
       h("tbody", null, rows.map((s) => {
         const noteCell = h("td", null);
@@ -699,7 +699,7 @@
     }
 
     const summary = h("section", { class: "panel", "aria-labelledby": "sum-h" }, h("h2", { id: "sum-h" }, "Monthly totals"),
-      rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "mgmt-table clock-table" },
+      rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "mgmt-table clock-table cards-on-phone" },
         h("thead", null, h("tr", null, ["Name", "Shifts", "Hours worked", "Shift hours (up to 12 h each)", "Additional hours", "Lunches", ""].map((x) => h("th", null, x)))),
         h("tbody", null, ids.map((id) => {
           const list = byPerson[id], t = totals(list);
@@ -1158,7 +1158,7 @@
     return h("div", { class: "clock-pay-out" },
       h("p", { class: "fineprint" }, `Generated ${dayLabel(rep.generated)} ${clock(rep.generated)}. Shifts: ${per.shifts.label}. Additional hours and lunches: ${per.extra.label}.`),
       warn.length ? h("div", { class: "notice" }, h("ul", null, warn.map((w) => h("li", null, w)))) : h("p", { class: "status is-ok" }, "✓ No open shifts and nothing left to review in these periods."),
-      rep.list.length ? h("div", { class: "table-wrap" }, h("table", { class: "mgmt-table clock-table" },
+      rep.list.length ? h("div", { class: "table-wrap" }, h("table", { class: "mgmt-table clock-table cards-on-phone" },
         h("thead", null,
           h("tr", null, h("th", null, ""), h("th", { colspan: "3" }, `Shifts · ${per.shifts.label}`), h("th", { colspan: "3" }, `${per.extra.label}`)),
           h("tr", null, ["Name", "Shifts", "Shift hours (up to 12 h)", "Hours worked", "Additional hours", "Long shifts", "Lunches"].map((x) => h("th", null, x)))),
