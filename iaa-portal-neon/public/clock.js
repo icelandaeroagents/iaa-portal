@@ -880,7 +880,8 @@
           notSetUp(cr) ? h("p", { class: "notice" }, "Run database update 51 to use “Looks right” on long shifts and the weekly Checked sign-off.") : null,
           items.length ? list : null, reqsPanel,
           h("p", { class: "fineprint" }, "Looks right marks the shift checked; corrections keep their history and the person sees who corrected it. Shifts 15 minutes or more over 12 hours are listed; they leave this list once checked here, or when the person’s week is ticked Checked in the Week grid. The last 45 days are shown.")),
-        staffPanel())];
+        staffPanel()),
+        kioskPanel];
     }
 
     // ---- Week grid: the whole team's week, ticked off person by person ----
@@ -1061,14 +1062,14 @@
     }
 
     const teamTabs = h("nav", { class: "tabs team-tabs", "aria-label": "Team hours" },
-      [["review", "To review"], ["week", "Week grid"], ["today", "Today – all staff"], ["people", "People"], ["month", "Month & payroll"]].map(([k, label]) =>
+      [["review", "To review"], ["today", "Today – all staff"], ["week", "Week grid"], ["people", "People"], ["month", "Month & payroll"]].map(([k, label]) =>
         h("a", { href: "#/hours/team/" + k, "aria-current": (sub === k || (sub === "person" && k === "people")) ? "page" : null }, label)));
     let body;
     if (sub === "month") body = [guide, nowPanel, monthNav(ctx, redraw),
       h("div", { class: "stat-grid" },
         stat(h, all.shifts, "Shifts"), stat(h, hm(all.worked), "Hours worked"),
         stat(h, hm(all.extra), "Additional hours", all.extra ? "is-warn" : ""), stat(h, all.lunches, "Lunches"), stat(h, review.length, "To review", review.length ? "is-warn" : "")),
-      summary, grid, h("div", { class: "row" }, exportBtn), payPanel, addPanel, kioskPanel];
+      summary, grid, h("div", { class: "row" }, exportBtn), payPanel, addPanel];
     else if (sub === "week") body = await weekView();
     else if (sub === "today") body = await todayView();
     else if (sub === "people") body = await peopleView();
