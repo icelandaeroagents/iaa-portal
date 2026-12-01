@@ -2085,3 +2085,27 @@ button.wg-cell:hover { box-shadow: inset 0 0 0 1.5px var(--brand-strong); }
 .front-main .review-item { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0.35rem; }
 .front-main .review-item > .chip { grid-column: 1 / -1; }
 @media (max-width: 760px) { .front-main .review-item { grid-template-columns: minmax(0, 1fr); } }
+
+/* Header: next arrival / next departure at your airports (ticker.js) */
+.flight-ticker { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 0.6rem; margin: 0 1rem; }
+.station-board { margin-right: 0; }
+.ticker-line { display: inline-flex; align-items: center; gap: 0.55rem; min-width: 0; max-width: 100%; padding: 0.35rem 0.8rem; border-radius: 999px; background: var(--field); border: 1px solid var(--line); color: var(--ink); text-decoration: none; font-size: 0.86rem; white-space: nowrap; overflow: hidden; }
+a.ticker-line:hover { border-color: var(--brand-strong); }
+.ticker-line.is-empty { color: var(--muted); }
+.ticker-line.is-in { animation: ticker-in 0.45s ease-out; }
+@keyframes ticker-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ticker-line.is-in { animation: none; } }
+.ticker-st { font-weight: 800; font-size: 0.75rem; letter-spacing: 0.04em; padding: 0.1rem 0.45rem; border-radius: 6px; background: var(--soft); color: var(--soft-ink); }
+.ticker-kind { color: var(--muted); font-weight: 600; }
+.ticker-kind.ticker-arr { color: var(--brand-strong); }
+.ticker-kind.ticker-dep { color: var(--wait-ink); }
+.ticker-time { font-variant-numeric: tabular-nums; }
+.ticker-what { overflow: hidden; text-overflow: ellipsis; }
+.ticker-tag { font-size: 0.72rem; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 999px; background: var(--info-bg); color: var(--info-ink); }
+.ticker-tag.is-ground { background: var(--ok-bg); color: var(--ok-ink); }
+.ticker-rel { color: var(--muted); font-size: 0.8rem; }
+.ticker-dots { display: inline-flex; gap: 4px; flex: none; }
+.ticker-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); }
+.ticker-dots i.is-on { background: var(--brand-strong); }
+@media (max-width: 1100px) { .ticker-rel, .ticker-kind { display: none; } }
+@media (max-width: 900px) { .flight-ticker { display: none; } }

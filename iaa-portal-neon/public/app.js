@@ -483,6 +483,12 @@
         h("span", { class: "brand-portal" }, cfg.portalName)
       ),
       board,
+      (function () {
+        // Next arrival and next departure at your airports (ticker.js).
+        const t = h("div", { class: "flight-ticker", role: "region", "aria-label": "Next flights" });
+        if (window.IAATicker) window.IAATicker.mount(t, sectionCtx());
+        return t;
+      })(),
       h(
         "div",
         { class: "user-menu" },
