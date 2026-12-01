@@ -292,7 +292,7 @@
       const first = new Date(pickedMonth + "-01T12:00:00Z");
       const nDays = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
       const lead = (first.getUTCDay() + 6) % 7;            // Monday first
-      const cells = [];
+      const cells = [], agendaDays = [];
       for (let i = 0; i < lead; i++) cells.push(h("div", { class: "rcal-day is-blank", "aria-hidden": "true" }));
       for (let d = 1; d <= nDays; d++) {
         const date = pickedMonth + "-" + String(d).padStart(2, "0");
@@ -301,6 +301,7 @@
         const byLabel = [];
         entries.forEach((e) => { const k = e.label || "Notes"; const g = byLabel.find((x) => x.k === k); if (g) g.v.push(e.value); else byLabel.push({ k, v: [e.value] }); });
         const rot = rotation(date);
+        if (allDates.indexOf(date) !== -1) agendaDays.push({ date, rot, byLabel });
         cells.push(h("div", { class: "rcal-day" + (date === today ? " is-today" : "") + (allDates.indexOf(date) === -1 ? " is-off" : ""), title: rot ? ROTATION_LABEL[rot] + " shift" : null },
           h("div", { class: "rcal-bar" + (rot ? " rot-" + rot : "") }),
           h("div", { class: "rcal-body" },
@@ -314,11 +315,46 @@
         h("span", { class: "month-label" }, first.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })),
         h("button", { class: "btn btn-quiet btn-small", type: "button", "aria-label": "Next month", disabled: mi >= months.length - 1 || null, onclick: () => go(1) }, "›"),
         r.file_name ? download : null);
-      fill(main, head, noticeBox(ctx), tabs, tools, dlStatus,
-        h("section", { class: "panel" },
+      // Phones: a compact day list, with "My shifts" or "Everyone" (remembered on the phone).
+      const mineKey = "iaa-roster-mine";
+      let onlyMine = false; try { onlyMine = localStorage.getItem(mineKey) === "1"; } catch (e) { /* storage off */ }
+      const agendaList = h("div", { class: "ra-list" });
+      const drawAgenda = () => {
+        agendaList.replaceChildren();
+        const rows = agendaDays.map((d) => {
+          const lines = d.byLabel.map((g) => {
+            const meHere = g.v.some((v) => mine(v));
+            if (onlyMine && !meHere) return null;
+            const names = onlyMine ? g.v.filter((v) => !mine(v)) : g.v;
+            const short = /^management on duty$/i.test(g.k) ? "MOD" : g.k;   // fits the phone column
+            return h("div", { class: "ra-line" }, h("span", { class: "k", title: g.k }, short),
+              h("span", { class: "v" + (!onlyMine && meHere ? " is-me" : "") }, onlyMine ? (names.length ? "with " + names.join(", ") : "") : g.v.join(", ")));
+          }).filter(Boolean);
+          if (onlyMine && !lines.length) return null;
+          return h("div", { class: "ra-day" + (d.date === today ? " is-today" : "") + (d.rot ? " rot-" + d.rot : ""), title: d.rot ? ROTATION_LABEL[d.rot] + " shift" : null },
+            h("div", { class: "ra-date" }, h("b", null, String(+d.date.slice(8, 10))), h("span", null, niceDate(d.date, { weekday: "short" }))),
+            h("div", { class: "ra-lines" }, lines.length ? lines : h("span", { class: "rcal-none" }, "–")));
+        }).filter(Boolean);
+        agendaList.append.apply(agendaList, rows.length ? rows : [h("p", { class: "empty" }, onlyMine ? "You’re not on the roster this month." : "Nothing on the roster this month.")]);
+      };
+      const mineSwitch = h("div", { class: "seg", role: "group", "aria-label": "Whose shifts" },
+        h("button", { type: "button", "aria-pressed": String(!onlyMine) }, "Everyone"),
+        h("button", { type: "button", "aria-pressed": String(onlyMine) }, "My shifts"));
+      Array.from(mineSwitch.children).forEach((b, i) => b.addEventListener("click", () => {
+        onlyMine = i === 1; try { localStorage.setItem(mineKey, onlyMine ? "1" : "0"); } catch (e) { /* storage off */ }
+        Array.from(mineSwitch.children).forEach((x, k) => x.setAttribute("aria-pressed", String(k === i))); drawAgenda();
+      }));
+      drawAgenda();
+      const agenda = h("section", { class: "panel phone-only rcal-agenda" }, mineSwitch, agendaList, rotationLegend(h));
+
+      fill(main, head, noticeBox(ctx), tabs, tools, dlStatus, agenda,
+        h("section", { class: "panel desktop-only" },
           h("div", { class: "rcal" }, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => h("div", { class: "rcal-head" }, w)), cells),
           rotationLegend(h),
           h("p", { class: "fineprint" }, "Today is outlined in teal; your own shifts are in bold. Crossed-out names are left out as cancelled.")));
+      // On a phone, open at today.
+      const todayRow = agenda.querySelector(".ra-day.is-today");
+      if (todayRow && getComputedStyle(agenda).display !== "none") setTimeout(() => todayRow.scrollIntoView({ block: "start" }), 50);
       return;
     }
 

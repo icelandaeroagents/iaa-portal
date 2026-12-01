@@ -2185,3 +2185,26 @@ a.ticker-line:hover { border-color: var(--brand-strong); }
   .tl-row > .tl-track { min-width: 5rem; }
 }
 @media (max-width: 760px) { .topbar .station-board { order: 1; width: auto; flex: 0 0 auto; margin-left: auto; } }
+
+/* Roster on a phone: a compact day list (the calendar stays on computers) */
+.rcal-agenda { gap: 0.6rem; padding: 0.8rem 0.9rem; }
+.rcal-agenda > .seg { display: flex; }
+.rcal-agenda > .seg button { flex: 1; min-height: 2.5rem; }
+.ra-list { display: flex; flex-direction: column; }
+.ra-day { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr); gap: 0.6rem; padding: 0.45rem 0.4rem 0.45rem 0.55rem; border-left: 4px solid var(--line); border-bottom: 1px solid var(--line); scroll-margin-top: 7rem; }
+.ra-day.rot-green { border-left-color: var(--rot-green); }
+.ra-day.rot-orange { border-left-color: var(--rot-orange); }
+.ra-day.is-today { background: var(--soft); }
+.ra-date { display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
+.ra-date b { font-size: 1.15rem; }
+.ra-date span { font-size: 0.7rem; color: var(--muted); }
+.ra-lines { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
+.ra-line { display: grid; grid-template-columns: 5.4rem minmax(0, 1fr); gap: 0.4rem; font-size: 0.82rem; line-height: 1.3; }
+.ra-line .k { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ra-line .v.is-me { font-weight: 800; color: var(--soft-ink); }
+@media (max-width: 760px) {
+  .desktop-only { display: none !important; }
+  .roster-tools { gap: 0.4rem; }
+  .roster-tools .month-label { min-width: 0; flex: 1; }
+}
+@media (max-width: 760px) { .roster-tools .month-label { white-space: nowrap; font-size: 0.95rem; } }
