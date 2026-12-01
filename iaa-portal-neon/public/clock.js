@@ -721,31 +721,36 @@
         h("tr", { class: "clock-total" }, h("td", null, h("b", null, "Total")), h("td", null, String(all.shifts)), h("td", null, hm(all.worked)), h("td", null, hm(all.shift)), h("td", null, hm(all.extra)), h("td", null, String(all.lunches)), h("td", null))))) : h("p", { class: "empty" }, "No shifts this month."));
 
     // Add a missed shift
-    const who = h("select", null, people.map((p) => h("option", { value: p.id }, p.full_name || p.email)));
-    const aIn = h("input", { type: "datetime-local" }), aOut = h("input", { type: "datetime-local" });
-    const aLunch = h("input", { type: "number", min: "0", max: "5", step: "1", value: "1" });
-    const aWhy = h("input", { type: "text", maxlength: "300", placeholder: "e.g. phone was flat" });
-    const aBtn = h("button", { class: "btn", type: "button" }, "Add shift");
-    const aMsg = h("p", { class: "status", role: "status" });
-    aBtn.addEventListener("click", async () => {
-      const ci = fromLocalInput(aIn.value), co = fromLocalInput(aOut.value);
-      if (!ci || !co || co <= ci) { ctx.setStatus(aMsg, "Give a clock-in and a later clock-out.", true); return; }
-      aBtn.disabled = true;
-      const ins = await db.from("time_shifts").insert({ profile_id: who.value, clock_in: ci, clock_out: co, in_reason: aWhy.value.trim() || "Added by management" }).select("id");
-      if (ins.error) { aBtn.disabled = false; ctx.setStatus(aMsg, ins.error.message, true); return; }
-      const id = ins.data && ins.data[0] && ins.data[0].id;
-      const nL = Math.min(5, Math.max(0, Math.round(+aLunch.value || 0)));
-      if (id && nL) await db.from("time_lunches").insert(Array.from({ length: nL }, () => ({ shift_id: id, kind: "correction" })));
-      redraw();
-    });
-    const addPanel = h("details", { class: "panel" }, h("summary", null, "Add a missed shift"),
-      h("div", { class: "form-grid" },
-        h("label", { class: "field" }, h("span", null, "Person"), who),
-        h("label", { class: "field" }, h("span", null, "Clock in"), aIn),
-        h("label", { class: "field" }, h("span", null, "Clock out"), aOut),
-        h("label", { class: "field" }, h("span", null, "Lunches"), aLunch),
-        h("label", { class: "field field-wide" }, h("span", null, "Reason"), aWhy)),
-      aBtn, aMsg);
+    // Add a shift (management): on Month & payroll you choose the person; on a
+    // person's hours profile the person is already set (fixedId).
+    function shiftAdder(fixedId) {
+      const who = fixedId ? null : h("select", null, people.map((p) => h("option", { value: p.id }, p.full_name || p.email)));
+      const aIn = h("input", { type: "datetime-local" }), aOut = h("input", { type: "datetime-local" });
+      const aLunch = h("input", { type: "number", min: "0", max: "5", step: "1", value: "1" });
+      const aWhy = h("input", { type: "text", maxlength: "300", placeholder: "e.g. phone was flat" });
+      const aBtn = h("button", { class: "btn", type: "button" }, "Add shift");
+      const aMsg = h("p", { class: "status", role: "status" });
+      aBtn.addEventListener("click", async () => {
+        const ci = fromLocalInput(aIn.value), co = fromLocalInput(aOut.value);
+        if (!ci || !co || co <= ci) { ctx.setStatus(aMsg, "Give a clock-in and a later clock-out.", true); return; }
+        aBtn.disabled = true;
+        const ins = await db.from("time_shifts").insert({ profile_id: fixedId || who.value, clock_in: ci, clock_out: co, in_reason: aWhy.value.trim() || "Added by management" }).select("id");
+        if (ins.error) { aBtn.disabled = false; ctx.setStatus(aMsg, ins.error.message, true); return; }
+        const id = ins.data && ins.data[0] && ins.data[0].id;
+        const nL = Math.min(5, Math.max(0, Math.round(+aLunch.value || 0)));
+        if (id && nL) await db.from("time_lunches").insert(Array.from({ length: nL }, () => ({ shift_id: id, kind: "correction" })));
+        redraw();
+      });
+      return h("details", { class: "panel add-shift" }, h("summary", null, fixedId ? "＋ Add a shift for " + personName(fixedId).split(/\s+/)[0] : "Add a missed shift"),
+        h("div", { class: "form-grid" },
+          who ? h("label", { class: "field" }, h("span", null, "Person"), who) : null,
+          h("label", { class: "field" }, h("span", null, "Clock in"), aIn),
+          h("label", { class: "field" }, h("span", null, "Clock out"), aOut),
+          h("label", { class: "field" }, h("span", null, "Lunches"), aLunch),
+          h("label", { class: "field field-wide" }, h("span", null, "Reason"), aWhy)),
+        aBtn, aMsg);
+    }
+    const addPanel = shiftAdder(null);
 
     const kioskPanel = kr.error ? null : ipadPanel(ctx, kr.data || [], redraw);
     const payPanel = payrollPanel(ctx, nameOf);
@@ -1056,6 +1061,7 @@
       return [
         h("p", null, h("a", { href: "#/hours/team/people" }, "‹ People")),
         head,
+        shiftAdder(personId),
         h("div", { class: "hours-bar" }, viewSwitch(h, [["week", "Week (timeline)"], ["month", "Month (calendar)"]], personView, (v) => { personView = v; redraw(); }),
           personView === "week" ? weekNav(h, personWeek, (ws) => { personWeek = ws; redraw(); }) : monthNav(ctx, redraw)),
         visual];
