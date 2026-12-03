@@ -8,12 +8,12 @@
 // Management and the Maintenance Manager (database updates 29 and 41).
 // Daily checks stay on the Equipment page.
 //
-// Options (database update 53): each unit belongs to a group (Vehicles,
-// GPUs and power units …). Each group switches its details on or off –
-// airport passes per airport, runway crossing, odometer, service schedule
-// and so on – and chooses its maintenance log entry types. A detail that
-// is off is hidden from the form, the list and the warnings, but anything
-// already recorded is kept. Units without a group show everything.
+// N/A (database update 53): on a unit's page, the N/A button next to a
+// detail – an airport pass, the odometer, the service schedule … – marks it
+// as not applicable to that unit. It disappears from the form, the register
+// list and the warnings. The unit's Options button lists everything and
+// turns details back on, and chooses which maintenance log entry types the
+// unit offers. Anything already recorded is kept.
 // =====================================================================
 (function () {
   "use strict";
@@ -27,7 +27,7 @@
   const IN_SERVICE = { yes: "In service", no: "Out of service", planned: "Planned" };
   const AIRPORTS = ["BIRK", "BIKF", "BIAR"];
 
-  // The details a group can switch on or off, in the order they appear on the Options page.
+  // The details that can be marked N/A, as the unit's Options lists them.
   const OPTION_SETS = [
     ["Details", [
       ["serial", "Serial number and year"], ["qty", "Quantity"], ["registration", "Registration number"],
@@ -39,40 +39,29 @@
       ["pass_birk", "Airport pass – BIRK"], ["pass_bikf", "Airport pass – BIKF"], ["pass_biar", "Airport pass – BIAR"],
       ["runway", "Runway crossing"]]]
   ];
-  const ALL_OPTIONS = OPTION_SETS.reduce((a, s) => a.concat(s[1].map((o) => o[0])), []);
+  const OPTION_LABEL = OPTION_SETS.reduce((m, s) => { s[1].forEach((o) => { m[o[0]] = o[1]; }); return m; }, {});
   // Which form inputs belong to each option. Inputs not listed here are always shown.
   const OPTION_INPUTS = {
     serial: ["serial_no", "year_made"], qty: ["qty"], registration: ["registration_no"], ownership: ["ownership"],
-    delivered: ["delivered_on"], service: ["maintenance_provider", "service_interval_months", "last_service_on", "next_due_on"],
+    delivered: ["delivered_on"], card: ["equipment_id"],
+    service: ["maintenance_provider", "service_interval_months", "last_service_on", "next_due_on"],
     inspection: ["inspection_due_on"], odometer: ["odometer_km"], aircraft: ["suitable_aircraft"],
-    pass_birk: ["pass_birk"], pass_bikf: ["pass_bikf"], pass_biar: ["pass_biar"], runway: ["runway_crossing"], card: ["equipment_id"]
+    pass_birk: ["pass_birk"], pass_bikf: ["pass_bikf"], pass_biar: ["pass_biar"], runway: ["runway_crossing"]
   };
-  const NEW_GROUP_FIELDS = ["serial", "qty", "ownership", "delivered", "service", "aircraft"];
-  const NEW_GROUP_LOGS = ["acceptance", "pre_season", "preventive", "defect", "repair", "release", "recall", "other"];
+  function optionOf(input) { return Object.keys(OPTION_INPUTS).find((k) => OPTION_INPUTS[k].indexOf(input) !== -1) || null; }
 
   let filter = { kind: "all", station: "all", show: "all" };
-  let openId = null;      // unit shown on its own page, "new", or "options"
+  let openId = null;      // unit shown on its own page, or "new"
   let notice = null;
-  let groups = [];        // fleet_groups, empty until database update 53 is run
-  let groupsReady = false;
 
   // ------------------------------------------------------------------
-  // Groups and options
+  // N/A settings
   // ------------------------------------------------------------------
-  async function loadGroups(db) {
-    const r = await db.from("fleet_groups").select("*").order("sort_order").order("name");
-    groupsReady = !r.error;
-    groups = r.error ? [] : r.data || [];
-    return groups;
-  }
-  function groupOf(u) { return u && u.group_id != null ? groups.find((g) => String(g.id) === String(u.group_id)) || null : null; }
-  // Is this detail switched on for the unit? Units without a group show everything.
-  function uses(u, key) { const g = groupOf(u); return !g || (g.fields || []).indexOf(key) !== -1; }
+  function uses(u, key) { return (u.na_fields || []).indexOf(key) === -1; }
   function usesAnyPass(u) { return AIRPORTS.some((a) => uses(u, "pass_" + a.toLowerCase())); }
-  function logTypesFor(u) {
-    const g = groupOf(u);
-    const list = g && (g.log_types || []).length ? Object.keys(TYPES).filter((k) => g.log_types.indexOf(k) !== -1) : Object.keys(TYPES);
-    return list;
+  function logTypesOf(u) {
+    const list = Object.keys(TYPES).filter((k) => (u.na_log_types || []).indexOf(k) === -1);
+    return list.length ? list : Object.keys(TYPES);
   }
 
   // ------------------------------------------------------------------
@@ -129,7 +118,6 @@
 
   // Short lines for Home and the Management overview.
   async function attention(db) {
-    await loadGroups(db);
     const res = await db.from("fleet_units").select("*").is("removed_on", null);
     if (res.error) return [];
     const units = res.data || [];
@@ -149,8 +137,6 @@
   // ------------------------------------------------------------------
   async function view(ctx, main, rerender) {
     const { h } = ctx;
-    await loadGroups(ctx.db);
-    if (openId === "options") return optionsView(ctx, main, rerender);
     if (openId !== null) return detail(ctx, main, rerender);
     const res = await ctx.db.from("fleet_units").select("*").order("kind").order("ref");
     if (res.error) return h("section", { class: "panel" }, h("p", { class: "empty" }, "The equipment register isn’t set up yet (database update 29)."));
@@ -158,9 +144,8 @@
     const active = all.filter((u) => !u.removed_on);
     const removed = all.filter((u) => u.removed_on);
     const stations = Array.from(new Set(active.map((u) => u.station).filter(Boolean))).sort();
-    const kindMatch = (u) => filter.kind === "all" || u.kind === filter.kind || (filter.kind.indexOf("g:") === 0 && String(u.group_id) === filter.kind.slice(2));
     const shown = active.filter((u) =>
-      kindMatch(u) &&
+      (filter.kind === "all" || u.kind === filter.kind) &&
       (filter.station === "all" || u.station === filter.station || String(u.station || "").split("/").indexOf(filter.station) !== -1) &&
       (filter.show === "all" ||
         (filter.show === "attention" && issues(u).length) ||
@@ -173,16 +158,11 @@
     const warn = active.filter((u) => !issues(u).some((i) => i.level === "bad") && issues(u).length).length;
     const sel = (id, label, value, options, key) => h("div", { class: "field" }, h("label", { for: id }, label),
       h("select", { id: id, onchange: function (e) { filter[key] = e.target.value; rerender(); } },
-        options.map((o) => o.group
-          ? h("optgroup", { label: o.group }, o.items.map(([v, t]) => h("option", { value: v, selected: v === value }, t)))
-          : h("option", { value: o[0], selected: o[0] === value }, o[1]))));
-    const typeOptions = [["all", "GSE and vehicles"], ["gse", "All GSE"], ["vehicle", "All vehicles"]];
-    if (groups.length) typeOptions.push({ group: "Groups", items: groups.map((g) => ["g:" + g.id, `${g.name} (${active.filter((u) => String(u.group_id) === String(g.id)).length})`]) });
+        options.map(([v, t]) => h("option", { value: v, selected: v === value }, t))));
 
     // Only show the columns that the units on screen actually use.
     const showDue = shown.some((u) => uses(u, "service") || uses(u, "inspection"));
     const showPass = shown.some((u) => usesAnyPass(u));
-    const ungrouped = groupsReady ? active.filter((u) => !groupOf(u)).length : 0;
 
     return h("div", { class: "fleet-view" },
       n ? h("p", { class: n.isError ? "notice is-error" : "notice" }, n.text) : null,
@@ -194,14 +174,12 @@
       h("section", { class: "panel" },
         h("p", { class: "fineprint" }, "The register required by the GSE Maintenance Programme (GH-GSE-001). Next service is the date recorded, or last service plus the service interval. Daily checks and levels stay on the Equipment page, car servicing in the Car Maintenance Tracker."),
         h("div", { class: "form-grid filters" },
-          sel("fl-kind", "Type", filter.kind, typeOptions, "kind"),
+          sel("fl-kind", "Type", filter.kind, [["all", "GSE and vehicles"], ["gse", "GSE"], ["vehicle", "Vehicles"]], "kind"),
           sel("fl-st", "Station", filter.station, [["all", "All"]].concat(stations.map((s) => [s, s])), "station"),
           sel("fl-show", "Show", filter.show, [["all", "All"], ["attention", "Needs attention"], ["out", "Out of service"], ["planned", "Planned"]], "show")),
         h("div", { class: "row" },
           h("button", { class: "btn", type: "button", onclick: function () { openId = "new"; rerender(); } }, "Add unit"),
-          h("button", { class: "btn btn-quiet", type: "button", onclick: function () { exportCsv(active); } }, "Export CSV"),
-          groupsReady ? h("button", { class: "btn btn-quiet", type: "button", onclick: function () { openId = "options"; rerender(); } }, "Options") : null),
-        ungrouped ? h("p", { class: "fineprint" }, `${ungrouped} ${ungrouped === 1 ? "unit has" : "units have"} no group yet and ${ungrouped === 1 ? "shows" : "show"} every detail. Choose a group in Options.`) : null,
+          h("button", { class: "btn btn-quiet", type: "button", onclick: function () { exportCsv(active); } }, "Export CSV")),
         shown.length
           ? h("div", { class: "table-wrap" }, h("table", { class: "mgmt-table fleet-table" },
               h("thead", null, h("tr", null, h("th", null, "Ref"), h("th", null, "Unit"), h("th", null, "Station"),
@@ -210,7 +188,6 @@
                 const st = status(u); const is = issues(u);
                 const due = [serviceDue(u) ? "Service " + fmt(serviceDue(u)) : null, inspectionDue(u) ? "Inspection " + fmt(inspectionDue(u)) : null].filter(Boolean);
                 const ps = passes(u);
-                const g = groupOf(u);
                 const sub = u.kind === "vehicle" ? (uses(u, "serial") && u.year_made ? String(u.year_made) : "") : [u.make_model, uses(u, "qty") && u.qty > 1 ? "× " + u.qty : null].filter(Boolean).join(" ");
                 const usesDue = uses(u, "service") || uses(u, "inspection");
                 return h("tr", { class: "is-clickable", onclick: function () { openId = u.id; rerender(); } },
@@ -242,144 +219,12 @@
   }
 
   // ------------------------------------------------------------------
-  // Options: groups and the details each one uses
-  // ------------------------------------------------------------------
-  async function optionsView(ctx, main, rerender) {
-    const { h, db } = ctx;
-    const back = function () { openId = null; rerender(); };
-    const ur = await db.from("fleet_units").select("id, ref, item_type, make_model, kind, group_id, removed_on").order("ref");
-    const units = (ur.data || []).filter((u) => !u.removed_on);
-    const n = notice; notice = null;
-
-    const toggle = function (id, label, on, onchange) {
-      const box = h("input", { type: "checkbox", id: id, checked: on });
-      box.addEventListener("change", function () { onchange(box.checked, box); });
-      return h("label", { class: "opt-toggle", for: id }, box, h("span", { class: "sw", "aria-hidden": "true" }), h("span", null, label));
-    };
-
-    const groupCard = function (g) {
-      const mine = units.filter((u) => String(u.group_id) === String(g.id));
-      const msg = h("p", { class: "status opt-status", role: "status" });
-      let fields = (g.fields || []).slice();
-      let logs = (g.log_types || []).slice();
-      const save = async function (patch, what) {
-        const { error } = await db.from("fleet_groups").update(patch).eq("id", g.id);
-        if (error) { ctx.setStatus(msg, error.message, true); return false; }
-        Object.assign(g, patch);
-        ctx.setStatus(msg, what ? `Saved – ${what}.` : "Saved.");
-        return true;
-      };
-      const flip = function (list, key, on) { const s = new Set(list); if (on) s.add(key); else s.delete(key); return Array.from(s); };
-
-      const name = h("input", { type: "text", id: "og-name-" + g.id, value: g.name, maxlength: 60 });
-      name.addEventListener("change", async function () {
-        const v = name.value.trim();
-        if (!v) { name.value = g.name; return; }
-        if (!(await save({ name: v }, "renamed"))) name.value = g.name;
-      });
-      const kind = h("select", { id: "og-kind-" + g.id }, [["gse", "GSE"], ["vehicle", "Vehicles"]].map(([v, t]) => h("option", { value: v, selected: g.kind === v }, t)));
-      kind.addEventListener("change", async function () {
-        if (await save({ kind: kind.value }, "type changed")) {
-          if (mine.length) await db.from("fleet_units").update({ kind: kind.value }).eq("group_id", g.id);
-        }
-      });
-      const remove = async function () {
-        if (!confirm(`Delete the group “${g.name}”? ${mine.length ? `Its ${mine.length} ${mine.length === 1 ? "unit goes" : "units go"} back to showing every detail until you choose another group.` : ""}`)) return;
-        const { error } = await db.from("fleet_groups").delete().eq("id", g.id);
-        notice = error ? { text: error.message, isError: true } : { text: `“${g.name}” deleted.` };
-        rerender();
-      };
-
-      return h("section", { class: "panel opt-group" },
-        h("div", { class: "opt-head" },
-          h("div", { class: "field opt-name" }, h("label", { for: name.id }, "Group"), name),
-          h("div", { class: "field" }, h("label", { for: kind.id }, "Counts as"), kind),
-          h("button", { class: "btn btn-quiet btn-small", type: "button", onclick: remove }, "Delete group")),
-        h("p", { class: "opt-units" }, mine.length
-          ? `${mine.length} ${mine.length === 1 ? "unit" : "units"}: ` + mine.map((u) => u.ref).join(", ")
-          : "No units yet. Choose this group on a unit’s page."),
-        OPTION_SETS.map(([title, opts]) => h("fieldset", { class: "opt-set" },
-          h("legend", null, title),
-          h("div", { class: "opt-toggles" }, opts.map(([key, label]) =>
-            toggle(`og-${g.id}-${key}`, label, fields.indexOf(key) !== -1, async function (on, box) {
-              const next = flip(fields, key, on);
-              if (await save({ fields: next }, `${label} ${on ? "on" : "off"}`)) fields = next; else box.checked = !on;
-            }))))),
-        h("fieldset", { class: "opt-set" },
-          h("legend", null, "Maintenance log entries"),
-          h("div", { class: "opt-toggles" }, Object.keys(TYPES).map((key) =>
-            toggle(`og-${g.id}-log-${key}`, TYPES[key], logs.indexOf(key) !== -1, async function (on, box) {
-              const next = flip(logs, key, on);
-              if (!next.length) { box.checked = true; ctx.setStatus(msg, "Keep at least one entry type.", true); return; }
-              if (await save({ log_types: next }, `${TYPES[key]} ${on ? "on" : "off"}`)) logs = next; else box.checked = !on;
-            })))),
-        msg);
-    };
-
-    // Units without a group, with a quick way to place them.
-    const loose = units.filter((u) => !groups.some((g) => String(g.id) === String(u.group_id)));
-    const looseRows = loose.map(function (u) {
-      const pick = h("select", { id: "og-unit-" + u.id, "aria-label": `Group for ${u.ref}` },
-        [h("option", { value: "" }, "Choose a group")].concat(groups.map((g) => h("option", { value: g.id }, g.name))));
-      pick.addEventListener("change", async function () {
-        if (!pick.value) return;
-        const g = groups.find((x) => String(x.id) === pick.value);
-        const { error } = await db.from("fleet_units").update({ group_id: g.id, kind: g.kind }).eq("id", u.id);
-        notice = error ? { text: error.message, isError: true } : { text: `${u.ref} is now in “${g.name}”.` };
-        rerender();
-      });
-      return h("tr", null, h("td", null, h("b", null, u.ref)), h("td", null, u.kind === "vehicle" ? (u.make_model || "Vehicle") : u.item_type), h("td", null, pick));
-    });
-
-    // New group
-    const newName = h("input", { type: "text", id: "og-new-name", maxlength: 60, placeholder: "e.g. Belt loaders" });
-    const newKind = h("select", { id: "og-new-kind" }, [["gse", "GSE"], ["vehicle", "Vehicles"]].map(([v, t]) => h("option", { value: v }, t)));
-    const newMsg = h("p", { class: "status", role: "status" });
-    const addGroup = async function (e) {
-      e.preventDefault();
-      const v = newName.value.trim();
-      if (!v) { ctx.setStatus(newMsg, "Give the group a name.", true); return; }
-      const last = groups.reduce((m, g) => Math.max(m, g.sort_order || 0), 0);
-      const isVehicle = newKind.value === "vehicle";
-      const { error } = await db.from("fleet_groups").insert({
-        name: v, kind: newKind.value, sort_order: last + 10,
-        fields: isVehicle ? ["registration", "ownership", "inspection", "odometer"] : NEW_GROUP_FIELDS,
-        log_types: isVehicle ? ["vehicle_inspection", "defect", "repair", "release", "other"] : NEW_GROUP_LOGS
-      });
-      if (error) { ctx.setStatus(newMsg, /duplicate|unique/i.test(error.message) ? "There is already a group with that name." : error.message, true); return; }
-      notice = { text: `“${v}” added. Switch on the details it needs below.` };
-      rerender();
-    };
-
-    return h("div", { class: "fleet-view" },
-      h("a", { class: "back-link", href: "#/management", onclick: function (e) { e.preventDefault(); back(); } }, "Equipment register"),
-      n ? h("p", { class: n.isError ? "notice is-error" : "notice" }, n.text) : null,
-      h("div", { class: "unit-head" },
-        h("p", { class: "briefing-kicker" }, "Equipment register"),
-        h("h2", { class: "unit-title" }, "Options"),
-        h("p", { class: "fineprint" }, "Choose which details each kind of equipment uses – for example airport passes only for vehicles and tractors. A detail that is off is hidden from the unit form, the register list and the warnings. Anything already recorded is kept and comes back if you switch it on again. Changes save straight away.")),
-      loose.length ? h("section", { class: "panel panel-attention" },
-        h("h2", null, `Without a group (${loose.length})`),
-        h("p", { class: "fineprint" }, "These units show every detail until they are given a group."),
-        h("div", { class: "table-wrap" }, h("table", { class: "mgmt-table" }, h("tbody", null, looseRows)))) : null,
-      groups.map(groupCard),
-      h("form", { class: "panel", onsubmit: addGroup },
-        h("h2", null, "Add a group"),
-        h("div", { class: "form-grid" },
-          h("div", { class: "field" }, h("label", { for: newName.id }, "Name"), newName),
-          h("div", { class: "field" }, h("label", { for: newKind.id }, "Counts as"), newKind)),
-        h("div", { class: "row" }, h("button", { class: "btn", type: "submit" }, "Add group")),
-        newMsg));
-  }
-
-  // ------------------------------------------------------------------
-  // One unit: details, status and maintenance log
+  // One unit: details, N/A options, status and maintenance log
   // ------------------------------------------------------------------
   async function detail(ctx, main, rerender) {
     const { h, db } = ctx;
     const isNew = openId === "new";
-    let u = { kind: "gse", qty: 1, in_service: "yes" };
-    if (isNew && filter.kind.indexOf("g:") === 0) { const g0 = groups.find((g) => String(g.id) === filter.kind.slice(2)); if (g0) { u.group_id = g0.id; u.kind = g0.kind; } }
+    let u = { kind: "gse", qty: 1, in_service: "yes", na_fields: [], na_log_types: [] };
     let log = [];
     if (!isNew) {
       const r = await db.from("fleet_units").select("*").eq("id", openId).single();
@@ -388,8 +233,18 @@
       const lr = await db.from("fleet_log").select("*").eq("unit_id", u.id).order("done_on", { ascending: false }).order("id", { ascending: false });
       log = lr.data || [];
     }
-    const eq = await db.from("equipment").select("id, name, station_code").order("station_code").order("name");
+    const [eq, others] = await Promise.all([
+      db.from("equipment").select("id, name, station_code").order("station_code").order("name"),
+      db.from("fleet_units").select("*").is("removed_on", null).order("ref")
+    ]);
     const cards = eq.data || [];
+    // N/A needs database update 53. Before it, every detail shows and there are no N/A buttons.
+    const naReady = isNew ? (others.data || []).some((x) => "na_fields" in x) : "na_fields" in u;
+    const naF = new Set(u.na_fields || []);
+    const naT = new Set(u.na_log_types || []);
+    const live = { na_fields: [], na_log_types: [] };          // the unit as the form now stands, for uses()
+    const syncLive = function () { live.na_fields = Array.from(naF); live.na_log_types = Array.from(naT); };
+    syncLive();
     const back = function () { openId = null; rerender(); };
     const n = notice; notice = null;
 
@@ -409,24 +264,20 @@
     f.kind = h("select", { id: "fu-kind" }, [["gse", "GSE"], ["vehicle", "Vehicle"]].map(([v, t]) => h("option", { value: v, selected: u.kind === v }, t)));
     f.in_service = h("select", { id: "fu-in" }, Object.keys(IN_SERVICE).map((k) => h("option", { value: k, selected: u.in_service === k }, IN_SERVICE[k])));
     f.equipment_id = h("select", { id: "fu-eq" }, [h("option", { value: "" }, "Not linked")].concat(cards.map((c) => h("option", { value: c.id, selected: String(u.equipment_id) === String(c.id) }, `${c.station_code} – ${c.name}`))));
-    f.group_id = h("select", { id: "fu-group" }, [h("option", { value: "" }, "No group – show every detail")].concat(groups.map((g) => h("option", { value: g.id, selected: String(u.group_id) === String(g.id) }, g.name))));
 
-    // Each field remembers which input it holds, so the group can show or hide it.
+    const msg = h("p", { class: "status", role: "status" });
+    const optMsg = h("p", { class: "status", role: "status" });
+
+    // Each field remembers its input, so N/A can hide it. Optional fields get an N/A button.
     const wraps = {};
     const field = (key, label, hint, wide) => {
-      const w = h("div", { class: "field" + (wide ? " field-wide" : "") }, h("label", { for: f[key].id }, label), f[key], hint ? h("span", { class: "hint" }, hint) : null);
+      const opt = naReady ? optionOf(key) : null;
+      const na = opt ? h("button", { class: "na-btn", type: "button", title: `${OPTION_LABEL[opt]} doesn’t apply to this unit`, "aria-label": `Mark ${OPTION_LABEL[opt]} as not applicable` }, "N/A") : null;
+      if (na) na.addEventListener("click", function () { setNa(opt, true); });
+      const w = h("div", { class: "field" + (wide ? " field-wide" : "") },
+        na ? h("div", { class: "field-top" }, h("label", { for: f[key].id }, label), na) : h("label", { for: f[key].id }, label),
+        f[key], hint ? h("span", { class: "hint" }, hint) : null);
       wraps[key] = w; return w;
-    };
-    const msg = h("p", { class: "status", role: "status" });
-
-    // What the chosen group switches on, applied live as the group changes.
-    const chosenGroup = function () { return f.group_id.value ? groups.find((g) => String(g.id) === f.group_id.value) || null : null; };
-    const isOn = function (key) { const g = chosenGroup(); return !g || (g.fields || []).indexOf(key) !== -1; };
-    const inputOn = function (input) {
-      if (input === "kind") return !chosenGroup();
-      if (input === "pass_note") return AIRPORTS.some((a) => isOn("pass_" + a.toLowerCase()));
-      const opt = Object.keys(OPTION_INPUTS).find((k) => OPTION_INPUTS[k].indexOf(input) !== -1);
-      return !opt || isOn(opt);
     };
     const sections = [];
     const section = function (title, fieldEls) {
@@ -435,17 +286,94 @@
       sections.push({ head: head, grid: grid, fields: fieldEls });
       return [head, grid];
     };
-    const optNote = h("p", { class: "fineprint opt-note" });
-    const applyGroup = function () {
+
+    // --- Options: every detail with a switch, to turn N/A details back on
+    const optBtn = h("button", { class: "btn btn-quiet btn-small opt-btn", type: "button", "aria-expanded": "false" });
+    const naLine = h("p", { class: "fineprint na-line" });
+    const toggles = {};
+    const toggle = function (id, label, on, onchange) {
+      const box = h("input", { type: "checkbox", id: id, checked: on });
+      box.addEventListener("change", function () { onchange(box.checked); });
+      toggles[id] = box;
+      return h("label", { class: "opt-toggle", for: id }, box, h("span", { class: "sw", "aria-hidden": "true" }), h("span", null, label));
+    };
+    const copyPick = h("select", { id: "fu-copy", "aria-label": "Copy N/A settings from another unit" },
+      [h("option", { value: "" }, "Copy settings from another unit…")].concat((others.data || [])
+        .filter((x) => String(x.id) !== String(u.id) && "na_fields" in x)
+        .map((x) => h("option", { value: x.id }, `${x.ref} – ${x.kind === "vehicle" ? (x.make_model || "Vehicle") : x.item_type}`))));
+    copyPick.addEventListener("change", function () {
+      const src = (others.data || []).find((x) => String(x.id) === copyPick.value);
+      if (!src) return;
+      naF.clear(); (src.na_fields || []).forEach((k) => naF.add(k));
+      naT.clear(); (src.na_log_types || []).forEach((k) => naT.add(k));
+      copyPick.value = "";
+      refresh(); persist(`Settings copied from ${src.ref}.`);
+    });
+    const optPanel = h("section", { class: "panel opt-panel", hidden: true },
+      h("div", { class: "opt-panel-head" },
+        h("h2", null, "Options"),
+        h("button", { class: "btn btn-quiet btn-small", type: "button", onclick: function () { showOptions(false); } }, "Done")),
+      h("p", { class: "fineprint" }, "Switch off what doesn’t apply to this unit. It disappears from the form, the register and the warnings. Anything already recorded is kept and comes back when you switch it on."),
+      OPTION_SETS.map(([title, opts]) => h("fieldset", { class: "opt-set" },
+        h("legend", null, title),
+        h("div", { class: "opt-toggles" }, opts.map(([key, label]) =>
+          toggle("fo-" + key, label, !naF.has(key), function (on) { setNa(key, !on); }))))),
+      h("fieldset", { class: "opt-set" },
+        h("legend", null, "Maintenance log entries"),
+        h("div", { class: "opt-toggles" }, Object.keys(TYPES).map((key) =>
+          toggle("fo-log-" + key, TYPES[key], !naT.has(key), function (on) {
+            if (!on && Object.keys(TYPES).filter((k) => !naT.has(k)).length <= 1) {
+              toggles["fo-log-" + key].checked = true; ctx.setStatus(optMsg, "Keep at least one entry type.", true); return;
+            }
+            if (on) naT.delete(key); else naT.add(key);
+            refresh(); persist(`${TYPES[key]} ${on ? "on" : "off"} in the log.`);
+          })))),
+      h("div", { class: "row opt-copy" }, copyPick),
+      optMsg);
+    const showOptions = function (open) {
+      optPanel.hidden = !open; optBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) optPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+    optBtn.addEventListener("click", function () { showOptions(optPanel.hidden); });
+
+    // Save the N/A lists straight away on a unit that exists. A new unit saves them with the rest.
+    const persist = async function (what) {
+      syncLive();
+      if (isNew) { ctx.setStatus(optMsg, what + " Saved when you add the unit."); return; }
+      const { error } = await db.from("fleet_units").update({ na_fields: live.na_fields, na_log_types: live.na_log_types }).eq("id", u.id);
+      if (error) { ctx.setStatus(optMsg, error.message, true); ctx.setStatus(msg, error.message, true); return; }
+      u.na_fields = live.na_fields; u.na_log_types = live.na_log_types;
+      ctx.setStatus(optMsg, "Saved. " + what);
+    };
+    const setNa = function (key, off) {
+      if (off) naF.add(key); else naF.delete(key);
+      refresh();
+      const text = `${OPTION_LABEL[key]} ${off ? "marked N/A" : "switched back on"}.`;
+      persist(text).then(function () { if (off && optPanel.hidden && !optMsg.classList.contains("is-error")) ctx.setStatus(msg, text + " Turn it back on in Options."); });
+    };
+
+    // Show and hide fields, sections, the Options count and the log entry types to match.
+    const isOn = (k) => !naF.has(k);
+    const inputOn = function (input) {
+      if (input === "pass_note") return AIRPORTS.some((a) => isOn("pass_" + a.toLowerCase()));
+      const opt = optionOf(input);
+      return !opt || isOn(opt);
+    };
+    let refreshLog = function () {};
+    const refresh = function () {
+      syncLive();
       Object.keys(wraps).forEach((k) => { wraps[k].hidden = !inputOn(k); });
       sections.forEach((s) => { const any = s.fields.some((el) => !el.hidden); s.head.hidden = !any; s.grid.hidden = !any; });
-      const g = chosenGroup();
-      if (g) f.kind.value = g.kind;
-      const off = g ? ALL_OPTIONS.filter((k) => (g.fields || []).indexOf(k) === -1).length : 0;
-      optNote.textContent = g && off ? `${off} ${off === 1 ? "detail is" : "details are"} switched off for “${g.name}”. Change this in the register’s Options.` : "";
-      optNote.hidden = !optNote.textContent;
+      Object.keys(OPTION_LABEL).forEach((k) => { if (toggles["fo-" + k]) toggles["fo-" + k].checked = isOn(k); });
+      Object.keys(TYPES).forEach((k) => { if (toggles["fo-log-" + k]) toggles["fo-log-" + k].checked = !naT.has(k); });
+      const off = Object.keys(OPTION_LABEL).filter((k) => naF.has(k));
+      optBtn.textContent = off.length ? `Options · ${off.length} N/A` : "Options";
+      naLine.replaceChildren();
+      if (off.length) naLine.append("N/A for this unit: " + off.map((k) => OPTION_LABEL[k]).join(", ") + ". ",
+        h("button", { class: "link-btn", type: "button", onclick: function () { showOptions(true); } }, "Change"));
+      naLine.hidden = !off.length;
+      refreshLog();
     };
-    f.group_id.addEventListener("change", applyGroup);
 
     const collect = function () {
       const v = {};
@@ -455,9 +383,9 @@
       ["delivered_on", "last_service_on", "next_due_on", "inspection_due_on", "pass_birk", "pass_bikf", "pass_biar"].forEach((k) => { if (on(k)) v[k] = f[k].value || null; });
       v.remarks = f.remarks.value.trim() || null;
       v.kind = f.kind.value; v.in_service = f.in_service.value;
-      if (groupsReady) v.group_id = f.group_id.value ? parseInt(f.group_id.value, 10) : null;
       if (on("equipment_id")) v.equipment_id = f.equipment_id.value ? parseInt(f.equipment_id.value, 10) : null;
       if ("qty" in v && !v.qty) v.qty = 1;
+      if (naReady) { syncLive(); v.na_fields = live.na_fields; v.na_log_types = live.na_log_types; }
       return v;
     };
     const save = async function (e) {
@@ -487,10 +415,9 @@
     };
 
     // --- maintenance log
-    const types = logTypesFor(u);
     const lf = {
       done_on: h("input", { id: "fl-date", type: "date", value: today(), max: today(), required: true }),
-      entry_type: h("select", { id: "fl-type" }, types.map((k) => h("option", { value: k }, TYPES[k]))),
+      entry_type: h("select", { id: "fl-type" }),
       work_done: h("input", { id: "fl-work", type: "text", placeholder: "What was done or found", required: true }),
       done_by: h("input", { id: "fl-by", type: "text", placeholder: "Workshop or person" }),
       evidence: h("input", { id: "fl-ev", type: "text", placeholder: "Work order or report number" }),
@@ -499,28 +426,33 @@
       next_insp: h("input", { id: "fl-next", type: "date" }),
       next_svc: h("input", { id: "fl-nextsvc", type: "date" })
     };
-    const tracksService = uses(u, "service");
-    const setLast = h("input", { type: "checkbox", id: "fl-setlast", checked: tracksService });
+    const tracksService = () => isOn("service");
+    const setLast = h("input", { type: "checkbox", id: "fl-setlast", checked: true });
     const setLastRow = h("label", { class: "choice" }, setLast, h("span", null, "Make this the last service date"));
     const nextRow = h("div", { class: "field" }, h("label", { for: "fl-next" }, u.kind === "vehicle" ? "Next vehicle inspection due" : "Next inspection due"), lf.next_insp);
     const nextSvcRow = h("div", { class: "field" }, h("label", { for: "fl-nextsvc" }, "Next service due"), lf.next_svc,
       h("span", { class: "hint" }, u.service_interval_months ? `Leave empty to calculate it from the ${u.service_interval_months}-month interval` : "Required: this unit has no service interval set"));
     const syncType = function () {
-      const sets = tracksService && SETS_LAST.indexOf(lf.entry_type.value) !== -1;
+      const sets = tracksService() && SETS_LAST.indexOf(lf.entry_type.value) !== -1;
       setLastRow.hidden = !sets;
       nextSvcRow.hidden = !sets || !setLast.checked;
-      nextRow.hidden = !uses(u, "inspection") || (lf.entry_type.value !== "vehicle_inspection" && lf.entry_type.value !== "statutory");
+      nextRow.hidden = !isOn("inspection") || (lf.entry_type.value !== "vehicle_inspection" && lf.entry_type.value !== "statutory");
+    };
+    refreshLog = function () {
+      const types = logTypesOf(live);
+      const was = lf.entry_type.value;
+      lf.entry_type.replaceChildren.apply(lf.entry_type, types.map((k) => h("option", { value: k }, TYPES[k])));
+      const firstOf = (list) => list.find((k) => types.indexOf(k) !== -1);
+      lf.entry_type.value = types.indexOf(was) !== -1 ? was : (u.kind === "vehicle" ? firstOf(["vehicle_inspection"]) : null) || firstOf(["preventive"]) || types[0];
+      syncType();
     };
     setLast.addEventListener("change", syncType);
     lf.entry_type.addEventListener("change", syncType);
-    const firstOf = (list) => list.find((k) => types.indexOf(k) !== -1);
-    lf.entry_type.value = (u.kind === "vehicle" ? firstOf(["vehicle_inspection"]) : null) || firstOf(["preventive"]) || types[0];
-    syncType();
     const lmsg = h("p", { class: "status", role: "status" });
     const addLog = async function (e) {
       e.preventDefault();
       if (!lf.work_done.value.trim()) { ctx.setStatus(lmsg, "Describe what was done or found.", true); return; }
-      const settingLast = tracksService && SETS_LAST.indexOf(lf.entry_type.value) !== -1 && setLast.checked;
+      const settingLast = tracksService() && SETS_LAST.indexOf(lf.entry_type.value) !== -1 && setLast.checked;
       if (settingLast && !u.service_interval_months && !lf.next_svc.value) {
         ctx.setStatus(lmsg, "Enter when the next service is due, or set the service interval on this unit first.", true); return;
       }
@@ -547,42 +479,43 @@
 
     const st = isNew ? null : status(u);
     const is = isNew ? [] : issues(u);
-    const g = groupOf(u);
     const form = h("form", { class: "panel", onsubmit: save },
       section("Details", [
-        field("ref", "Reference", "G-number for GSE, the plate for vehicles"), field("group_id", "Group", groupsReady ? "Sets which details below apply" : null),
-        field("kind", "Type"), field("item_type", "What it is", "e.g. GPU, Tow tractor, Vehicle"),
+        field("ref", "Reference", "G-number for GSE, the plate for vehicles"), field("kind", "Type"), field("item_type", "What it is", "e.g. GPU, Tow tractor, Vehicle"),
         field("make_model", "Make and model"), field("station", "Station"), field("qty", "Quantity"),
         field("serial_no", "Serial number"), field("year_made", "Year"), field("registration_no", "Registration no."),
         field("condition", "Condition"), field("ownership", "Owner or financing"), field("in_service", "In service?"),
-        field("equipment_id", "Equipment card", "Link to the daily-check card for this unit")]),
+        field("delivered_on", "Delivered or accepted"), field("equipment_id", "Equipment card", "Link to the daily-check card for this unit")]),
       section("Service and inspection", [
         field("maintenance_provider", "Maintenance provider"), field("service_interval_months", "Service interval (months)", "From the manufacturer’s manual"),
         field("last_service_on", "Last service"), field("next_due_on", "Next service due (if set)", "Leave empty to calculate from the interval"),
-        field("inspection_due_on", "Next inspection due", "Vehicle skoðun, or statutory inspection"), field("delivered_on", "Delivered or accepted"),
+        field("inspection_due_on", "Next inspection due", "Vehicle skoðun, or statutory inspection"),
         field("odometer_km", "Odometer (km)"), field("suitable_aircraft", "Suitable aircraft types", null, true)]),
       section("Airside", [
         field("pass_birk", "Airport pass expires – BIRK"), field("pass_bikf", "Airport pass expires – BIKF"), field("pass_biar", "Airport pass expires – BIAR"),
         field("pass_note", "Pass notes", "e.g. renewal applied for", true), field("runway_crossing", "Runway crossing (BIRK)")]),
-      optNote,
       h("div", { class: "field field-wide" }, h("label", { for: "fu-remarks" }, "Remarks"), f.remarks),
+      naReady ? naLine : null,
       h("div", { class: "row" },
         h("button", { class: "btn", type: "submit" }, isNew ? "Add unit" : "Save"),
         !isNew && !u.removed_on ? h("button", { class: "btn btn-quiet", type: "button", onclick: removeUnit }, "Remove from service") : null,
         !isNew && u.removed_on ? h("button", { class: "btn btn-quiet", type: "button", onclick: restoreUnit }, "Return to the register") : null),
       msg,
       !isNew && u.updated_by_name ? h("p", { class: "fineprint" }, `Last changed by ${u.updated_by_name}, ${fmt(String(u.updated_at).slice(0, 10))}.`) : null);
-    applyGroup();
-    if (!groupsReady) wraps.group_id.hidden = true;
+    refresh();
 
     return h("div", { class: "fleet-view" },
       h("a", { class: "back-link", href: "#/management", onclick: function (e) { e.preventDefault(); back(); } }, "Equipment register"),
       n ? h("p", { class: n.isError ? "notice is-error" : "notice" }, n.text) : null,
       h("div", { class: "unit-head" },
-        h("p", { class: "briefing-kicker" }, isNew ? "New unit" : [u.ref, g ? g.name : (u.kind === "vehicle" ? "Vehicle" : "GSE"), u.station].filter(Boolean).join(" · ")),
+        h("p", { class: "briefing-kicker" }, isNew ? "New unit" : [u.ref, u.kind === "vehicle" ? "Vehicle" : "GSE", u.station].filter(Boolean).join(" · ")),
         h("h2", { class: "unit-title" }, isNew ? "Add unit" : (u.kind === "vehicle" ? (u.make_model || u.ref) : u.item_type)),
-        st ? h("p", null, h("span", { class: "chip " + st[1] }, st[0]), u.removed_on ? ` Removed ${fmt(u.removed_on)}: ${u.removed_reason || ""}` : "") : null),
+        h("div", { class: "unit-actions" },
+          st ? h("span", { class: "chip " + st[1] }, st[0]) : null,
+          u.removed_on ? h("span", null, ` Removed ${fmt(u.removed_on)}: ${u.removed_reason || ""}`) : null,
+          naReady ? optBtn : null)),
       is.length ? h("section", { class: "panel panel-attention" }, h("ul", { class: "attention-list" }, is.map((i) => h("li", null, i.text)))) : null,
+      naReady ? optPanel : null,
       form,
       isNew ? null : h("section", { class: "panel" },
         h("h2", null, "Maintenance log"),
@@ -617,17 +550,17 @@
   }
 
   // ------------------------------------------------------------------
-  // Export (every column, whatever the options, so nothing recorded is lost)
+  // Export (every column, so nothing recorded is lost)
   // ------------------------------------------------------------------
   function exportCsv(units) {
-    const cols = [["Ref", "ref"], ["Type", "kind"], ["Group", null], ["Station", "station"], ["What it is", "item_type"], ["Make and model", "make_model"], ["Qty", "qty"],
+    const cols = [["Ref", "ref"], ["Type", "kind"], ["Station", "station"], ["What it is", "item_type"], ["Make and model", "make_model"], ["Qty", "qty"],
       ["Serial", "serial_no"], ["Year", "year_made"], ["Registration", "registration_no"], ["Condition", "condition"], ["Owner or financing", "ownership"],
       ["Last service", "last_service_on"], ["Interval (months)", "service_interval_months"], ["Next service", null], ["Next inspection", "inspection_due_on"],
       ["Odometer", "odometer_km"], ["Pass BIRK", "pass_birk"], ["Pass BIKF", "pass_bikf"], ["Pass BIAR", "pass_biar"], ["Pass notes", "pass_note"],
-      ["Runway crossing", "runway_crossing"], ["In service", "in_service"], ["Status", null], ["Remarks", "remarks"]];
+      ["Runway crossing", "runway_crossing"], ["In service", "in_service"], ["Status", null], ["N/A", null], ["Remarks", "remarks"]];
     const esc = (v) => { const s = v == null ? "" : String(v); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const cell = (u, c) => c[0] === "Next service" ? serviceDue(u)
-      : c[0] === "Group" ? (groupOf(u) ? groupOf(u).name : "")
+      : c[0] === "N/A" ? (u.na_fields || []).map((k) => OPTION_LABEL[k] || k).join(" · ")
       : c[0] === "Status" ? status(u)[0] + (issues(u).length ? " – " + issues(u).map((i) => i.text).join(" · ") : "")
       : u[c[1]];
     const lines = [cols.map((c) => c[0]).join(",")].concat(units.map((u) => cols.map((c) => esc(cell(u, c))).join(",")));
