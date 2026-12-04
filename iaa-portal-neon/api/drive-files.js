@@ -135,7 +135,11 @@ let T = null;
 function training() {
   if (!T) {
     const sandbox = { window: {} };
-    vm.runInNewContext(fs.readFileSync(path.join(process.cwd(), "public", "training-content.js"), "utf8"), sandbox);
+    // Included with this function in vercel.json. Looked for next to this file first, then in the project folder.
+    const file = [path.join(__dirname, "..", "public", "training-content.js"), path.join(process.cwd(), "public", "training-content.js")]
+      .find((f) => fs.existsSync(f));
+    if (!file) throw new Error("Training content (public/training-content.js) wasn’t included with this function – check vercel.json");
+    vm.runInNewContext(fs.readFileSync(file, "utf8"), sandbox);
     T = sandbox.window.TRAINING;
     if (!T || !T.modules) throw new Error("Training content not found");
   }
