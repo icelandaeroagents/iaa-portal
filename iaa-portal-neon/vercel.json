@@ -104,6 +104,10 @@
     {
       "path": "/api/notion-backup",
       "schedule": "*/10 * * * *"
+    },
+    {
+      "path": "/api/drive-files",
+      "schedule": "*/10 * * * *"
     }
   ],
   "regions": [
@@ -115,6 +119,10 @@
     },
     "api/notion-backup.js": {
       "maxDuration": 300
+    },
+    "api/drive-files.js": {
+      "maxDuration": 300,
+      "includeFiles": "public/{training-content.js,vendor/jspdf-2.5.1.umd.min.js}"
     }
   }
 }
