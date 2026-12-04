@@ -122,7 +122,7 @@
     },
     "api/drive-files.js": {
       "maxDuration": 300,
-      "includeFiles": "public/{training-content.js,vendor/jspdf-2.5.1.umd.min.js}"
+      "includeFiles": "public/training-content.js"
     }
   }
 }
