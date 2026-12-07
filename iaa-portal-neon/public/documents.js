@@ -1,5 +1,6 @@
 /* Iceland Aero Agents – Staff Portal
-   Policies (#/policies) and Emergency cards (#/emergency).
+   Policies (#/policies), Emergency cards (#/emergency) and the
+   Phone book (#/phonebook – one card per station, database update 56).
    – Everyone reads. Policies ask staff to confirm "I've read and understood
      this"; management sees who has read the current version.
    – Management edits the text in the portal. Editing a policy can ask
@@ -16,9 +17,9 @@
 
   let notice = null;
   let editing = false;
-  let emergencyStation = null;
+  const pickedStation = { code: null };   // the airport chosen on Emergency and Phone book
 
-  window.IAADocuments = { renderPolicies: renderPolicies, renderEmergency: renderEmergency, homePanel: homePanel };
+  window.IAADocuments = { renderPolicies: renderPolicies, renderEmergency: renderEmergency, renderPhonebook: renderPhonebook, homePanel: homePanel };
 
   function go(hash) {
     if (location.hash === hash) window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -164,7 +165,7 @@
     const res = await ctx.db.from("documents").select("*").eq("slug", slug);
     const d = ((res.data || [])[0]);
     if (!d) { notice = { text: "That policy isn’t available.", isError: true }; return go("#/policies"); }
-    if (editing && isManagement) return showEditor(main, ctx, d, d.kind);
+    if (editing === true && isManagement) return showEditor(main, ctx, d, d.kind);
     const reads = await myReads(ctx);
     const r = readOf(reads, d);
     const status = h("p", { class: "status", role: "status" });
@@ -213,29 +214,46 @@
   }
 
   // ------------------------------------------------------------------
-  // Emergency cards
+  // Emergency cards and the Phone book: one card per station, all on one
+  // sheet – the airport you pick first, then the others in full.
   // ------------------------------------------------------------------
-  async function renderEmergency(main, ctx) {
-    const { h, fill, pageHead, state } = ctx;
-    const isManagement = state.profile.role === "management";
-    fill(main, pageHead("Emergency"), h("p", { class: "empty" }, "Loading…"));
-    const cards = await loadDocs(ctx, "emergency");
-    if (!cards.length) { fill(main, pageHead("Emergency"), h("section", { class: "panel" }, h("p", { class: "empty" }, "No emergency cards yet."))); return; }
-    if (!emergencyStation || !cards.some((c) => c.station_code === emergencyStation)) {
-      const mine = (state.profile.station_codes || []).find((c) => cards.some((x) => x.station_code === c));
-      emergencyStation = mine || cards[0].station_code;
+  const STATION_PAGES = {
+    emergency: {
+      title: "Emergency", hash: "#/emergency", call112: true, cls: "",
+      intro: "In any emergency, call 112. Every airport’s card is on this sheet – the one you pick comes first.",
+      empty: "No emergency cards yet.", edit: "card"
+    },
+    phonebook: {
+      title: "Phone book", hash: "#/phonebook", call112: false, cls: " phonebook-card",
+      intro: "Every number for each airport, from the SOP. The airport you pick comes first – tap a number to call it.",
+      empty: "The phone book isn’t set up yet – run database update 56.", edit: "phone book"
     }
-    const card = cards.find((c) => c.station_code === emergencyStation) || cards[0];
-    if (editing && isManagement) return showEditor(main, ctx, card, "emergency");
+  };
+  function renderEmergency(main, ctx) { return renderStationCards(main, ctx, "emergency"); }
+  function renderPhonebook(main, ctx) { return renderStationCards(main, ctx, "phonebook"); }
 
-    // One sheet: the chosen airport's card first, then the other airports in full.
-    // Nothing is hidden behind a tab in an emergency.
+  async function renderStationCards(main, ctx, kind) {
+    const { h, fill, pageHead, state } = ctx;
+    const cfg = STATION_PAGES[kind];
+    const isManagement = state.profile.role === "management";
+    fill(main, pageHead(cfg.title), h("p", { class: "empty" }, "Loading…"));
+    let cards = [];
+    try { cards = await loadDocs(ctx, kind); } catch (e) { cards = []; }
+    if (!cards.length) { fill(main, pageHead(cfg.title), h("section", { class: "panel" }, h("p", { class: "empty" }, cfg.empty))); return; }
+    // The same airport stays picked on both pages; at first, the person's own station.
+    if (!pickedStation.code || !cards.some((c) => c.station_code === pickedStation.code)) {
+      const mine = (state.profile.station_codes || []).find((c) => cards.some((x) => x.station_code === c));
+      pickedStation.code = mine || cards[0].station_code;
+    }
+    const card = cards.find((c) => c.station_code === pickedStation.code) || cards[0];
+    if (editing === kind && isManagement) return showEditor(main, ctx, card, kind);
+
     const others = cards.filter((c) => c.id !== card.id);
     const sheet = (c) => {
       const chunks = String(c.body || "").split(/\n(?=## )/).map((x) => x.trim()).filter(Boolean);
-      const art = h("article", { class: "panel emergency-card", "aria-label": c.title },
+      const art = h("article", { class: "panel emergency-card" + cfg.cls, "aria-label": c.title },
         h("div", { class: "emergency-head" }, h("p", { class: "briefing-kicker" }, "ICELAND AERO AGENTS"), h("h2", null, c.title),
-          h("a", { class: "call-112", href: "tel:112" }, "Call 112")),
+          cfg.call112 ? h("a", { class: "call-112", href: "tel:112" }, "Call 112") : h("span", { class: "phonebook-112" }, "Emergency: ", h("a", { href: "tel:112" }, "112"))),
         h("div", { class: "emergency-sections" }, chunks.map((chunk) => h("section", null, renderBody(h, chunk)))),
         h("p", { class: "fineprint" }, `Updated ${fmt(c.updated_at)}${c.updated_by_name ? " by " + c.updated_by_name : ""}`));
       telLinks(art);
@@ -244,12 +262,12 @@
 
     fill(main,
       h("div", { class: "page-head page-head-row no-print" },
-        h("div", null, h("h1", null, "Emergency"), h("p", null, "In any emergency, call 112. Every airport’s card is on this sheet – the one you pick comes first.")),
+        h("div", null, h("h1", null, cfg.title), h("p", null, cfg.intro)),
         h("div", { class: "row row-tight" },
           h("nav", { class: "tabs airport-picker", "aria-label": "Airport" }, cards.map((c) =>
-            h("a", { href: "#/emergency", "aria-current": c.id === card.id ? "page" : null, onclick: function (e) { e.preventDefault(); emergencyStation = c.station_code; renderEmergency(main, ctx); } }, c.station_code))),
+            h("a", { href: cfg.hash, "aria-current": c.id === card.id ? "page" : null, onclick: function (e) { e.preventDefault(); pickedStation.code = c.station_code; renderStationCards(main, ctx, kind); } }, c.station_code))),
           h("button", { class: "btn", type: "button", onclick: function () { window.print(); } }, "Print this sheet"),
-          isManagement ? h("button", { class: "btn btn-quiet", type: "button", onclick: function () { editing = true; renderEmergency(main, ctx); } }, "Edit " + card.station_code + " card") : null)),
+          isManagement ? h("button", { class: "btn btn-quiet", type: "button", onclick: function () { editing = kind; renderStationCards(main, ctx, kind); } }, `Edit ${card.station_code} ${cfg.edit}`) : null)),
       takeNotice(h),
       h("div", { class: "emergency-sheet" },
         sheet(card),
@@ -300,7 +318,7 @@
     drawPreview();
     const status = h("p", { class: "status", role: "status" });
     const save = h("button", { class: "btn", type: "submit" }, d ? "Save changes" : "Add policy");
-    const back = kind === "emergency" ? "#/emergency" : d ? "#/policies/" + d.slug : "#/policies";
+    const back = STATION_PAGES[kind] ? STATION_PAGES[kind].hash : d ? "#/policies/" + d.slug : "#/policies";
     const cancel = h("button", { class: "btn btn-quiet", type: "button", onclick: function () { editing = false; go(back); } }, "Cancel");
     const del = d && kind === "policy" ? h("button", { class: "btn btn-danger", type: "button", onclick: async function () {
       if (!confirm(`Delete “${d.title}”? Read confirmations for it are deleted too.`)) return;
@@ -333,7 +351,7 @@
           await ctx.logEvent(d ? "document_edited" : "document_added", { title: title.value.trim(), kind: kind, reask: !!(d && reask.checked) });
           editing = false;
           notice = { text: d ? (reask.checked && kind === "policy" ? "Saved. Everyone will be asked to read it again." : "Saved.") : "Policy added. Staff will see it under Policies and on Home." };
-          go(kind === "emergency" ? "#/emergency" : "#/policies");
+          go(STATION_PAGES[kind] ? STATION_PAGES[kind].hash : "#/policies");
         }
       },
         h("section", { class: "panel" },

@@ -31,7 +31,7 @@
   const NAV_GROUPS = [
     { label: null, items: ["home"] },
     { label: "On shift", items: ["hours", "ramp", "roster", "requests", "equipment", "maintenance"] },
-    { label: "Safety", items: ["emergency", "reports"] },
+    { label: "Safety", items: ["emergency", "phonebook", "reports"] },
     { label: "Information", items: ["news-briefings", "manuals-policies"] },
     { label: "My records", items: ["training-passes"] },
     { label: "Break", items: ["game"] },
@@ -68,6 +68,13 @@
       description: "Emergency numbers and first actions for each station.",
       roles: ALL_ROLES,
       render: renderEmergency
+    },
+    {
+      id: "phonebook",
+      title: "Phone book",
+      description: "Every number for each station: airport, authorities, fuel, de-icing and IAA.",
+      roles: ALL_ROLES,
+      render: renderPhonebook
     },
     {
       id: "news",
@@ -1050,6 +1057,10 @@
   async function renderEmergency(main) {
     if (!window.IAADocuments) return sectionMissing(main, "Emergency");
     return window.IAADocuments.renderEmergency(main, sectionCtx());
+  }
+  async function renderPhonebook(main) {
+    if (!window.IAADocuments || !window.IAADocuments.renderPhonebook) return sectionMissing(main, "Phone book");
+    return window.IAADocuments.renderPhonebook(main, sectionCtx());
   }
 
   async function renderManagement(main) {

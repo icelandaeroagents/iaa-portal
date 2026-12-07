@@ -2275,3 +2275,15 @@ a.ticker-line:hover { border-color: var(--brand-strong); }
   .unit-actions .opt-btn { margin-left: 0; }
   .opt-toggle { font-size: 0.85rem; }
 }
+
+/* ------------------------------------------------------------------
+   Phone book (update 56): the emergency sheet's layout, in the brand colour
+   ------------------------------------------------------------------ */
+.phonebook-card .emergency-head { background: color-mix(in srgb, var(--brand) 9%, transparent); }
+.phonebook-112 { font-size: 0.9rem; color: var(--muted); }
+.phonebook-112 a { font-weight: 800; color: var(--danger); text-decoration: none; }
+.phonebook-card td a[href^="mailto:"] { overflow-wrap: anywhere; }
+@media print {
+  .phonebook-card { border-top-color: #0f766e; }
+  .phonebook-card .emergency-head { background: none; }
+}
