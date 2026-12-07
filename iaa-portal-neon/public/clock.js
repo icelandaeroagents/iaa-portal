@@ -60,6 +60,21 @@
     return "⚠ " + (km != null ? `${km} km from ${st || "nearest airport"}` : "location not available") + (why ? ` – “${why}”` : "");
   }
 
+  // ---------- trusted ops computers (database update 55) ----------
+  // A station's ops computer can be trusted by management: clocking in and out
+  // there is saved as at that station, with no location check.
+  const TRUSTED_KEY = "iaa-trusted-computer";
+  function trustedLocal() {
+    try { const v = JSON.parse(localStorage.getItem(TRUSTED_KEY) || "null"); return v && v.token ? v : null; } catch (e) { return null; }
+  }
+  async function trustedCheck(db) {
+    const t = trustedLocal();
+    if (!t) return null;
+    const r = await db.rpc("trusted_computer", { p_token: t.token });
+    if (r.error || !r.data || !r.data.length) return null;   // switched off, or update 55 not run
+    return r.data[0];
+  }
+
   // ---------- location ----------
   function distanceKm(lat1, lon1, lat2, lon2) {
     const R = 6371, r = Math.PI / 180;
@@ -129,6 +144,8 @@
         if (ctx.state.profile.role === "management") {
           return resolve({ loc: { confirmed: false, station: null, km: null }, reason: "Management – no location check" });
         }
+        const trusted = await trustedCheck(db);
+        if (trusted) return resolve({ loc: { confirmed: true, station: trusted.station, km: 0 }, reason: null, via: trusted.name });
         ctx.setStatus(status, "Checking your location…");
         const loc = await locate();
         if (loc.confirmed) { ctx.setStatus(status, ""); return resolve({ loc, reason: null }); }
@@ -158,10 +175,12 @@
         const got = await withLocation("Clock in");
         if (!got) { btn.disabled = false; return; }
         ctx.setStatus(status, "Clocking in…");
-        const ins = await db.from("time_shifts").insert({
+        const row = {
           in_station: got.loc.station, in_distance_km: got.loc.km, in_confirmed: got.loc.confirmed, in_reason: got.reason,
           staff_note: note.value()
-        }).select("id");
+        };
+        if (got.via) row.in_via = got.via;
+        const ins = await db.from("time_shifts").insert(row).select("id");
         if (ins.error) { btn.disabled = false; ctx.setStatus(status, ins.error.message, true); return; }
         const id = ins.data && ins.data[0] && ins.data[0].id;
         if (id && lunchNow.checked) await db.from("time_lunches").insert({ shift_id: id, kind: "at clock-in" });
@@ -174,7 +193,9 @@
         area, status,
         h("p", { class: "fineprint" }, ctx.state.profile.role === "management"
           ? "As management, your location isn’t checked when you clock in and out."
-          : "Your location is checked once when you clock in and out, to confirm you’re at BIRK, BIKF or BIAR. Only the result is saved, never where you were."));
+          : trustedLocal()
+            ? `This is ${trustedLocal().name || "a trusted computer"} (${trustedLocal().station}), so your location isn’t checked here.`
+            : "Your location is checked once when you clock in and out, to confirm you’re at BIRK, BIKF or BIAR. Only the result is saved, never where you were."));
       return panel;
     }
 
@@ -1216,10 +1237,10 @@
         if (u.error) { toggle.disabled = false; ctx.setStatus(msg, u.error.message, true); return; }
         redraw();
       });
-      return h("li", { class: k.active ? "" : "is-off" }, h("b", null, k.name), ` · ${k.station} · `,
+      return h("li", { class: k.active ? "" : "is-off" }, h("b", null, k.name), ` · ${k.kind === "computer" ? "Ops computer" : "iPad"} · ${k.station} · `,
         k.active ? (k.last_used_at ? `last used ${dayLabel(k.last_used_at)} ${clock(k.last_used_at)}` : "not used yet") : "switched off",
         ` · set up by ${k.created_by_name || "?"}`, toggle);
-    })) : h("p", { class: "empty" }, "No iPads set up yet.");
+    })) : h("p", { class: "empty" }, "No iPads or computers set up yet.");
     const st = h("select", null, ["BIRK", "BIKF", "BIAR"].map((c) => h("option", { value: c }, c)));
     const nm = h("input", { type: "text", maxlength: "60", placeholder: "e.g. BIRK front desk iPad" });
     const go = h("button", { class: "btn", type: "button" }, "Set up this device as a time clock");
@@ -1232,14 +1253,49 @@
       try { await db.auth.signOut(); } catch (e) { /* carry on */ }
       location.href = "/kiosk.html";
     });
-    return h("details", { class: "panel" }, h("summary", null, `Time clock iPads (${kiosks.filter((k) => k.active).length})`),
-      h("p", null, "A station iPad where staff clock in and out by typing their kennitala. Set it up on the iPad itself: sign in there, open this page and press the button. Kennitölur are added on the People page."),
+    // Trust this computer: staff sign in as themselves and clock in without a location check.
+    const mine = trustedLocal();
+    const st2 = h("select", null, ["BIRK", "BIKF", "BIAR"].map((c) => h("option", { value: c, selected: mine && mine.station === c }, c)));
+    const nm2 = h("input", { type: "text", maxlength: "60", placeholder: "e.g. BIRK ops computer" });
+    const trust = h("button", { class: "btn", type: "button" }, "Trust this computer");
+    trust.addEventListener("click", async () => {
+      const name = nm2.value.trim() || st2.value + " ops computer";
+      if (!confirm(`Trust THIS computer as “${name}” at ${st2.value}?\n\nAnyone signed in to the portal in this browser will clock in and out as being at ${st2.value}, without a location check.`)) return;
+      trust.disabled = true;
+      const r = await db.rpc("register_trusted_computer", { p_station: st2.value, p_name: name });
+      if (r.error) { trust.disabled = false; ctx.setStatus(msg, /function|schema cache/i.test(r.error.message) ? "Run database update 55 first." : r.error.message, true); return; }
+      try { localStorage.setItem(TRUSTED_KEY, JSON.stringify({ token: r.data, station: st2.value, name: name })); }
+      catch (e) { trust.disabled = false; ctx.setStatus(msg, "This browser can’t store the key – check it isn’t in private browsing.", true); return; }
+      redraw();
+    });
+    const untrust = h("button", { class: "btn btn-quiet btn-small", type: "button" }, "Stop trusting this computer");
+    untrust.addEventListener("click", () => {
+      if (!confirm("Stop trusting this computer? Clock-ins here will check location again. Switch it off in the list above too.")) return;
+      try { localStorage.removeItem(TRUSTED_KEY); } catch (e) { /* nothing stored */ }
+      redraw();
+    });
+    const computers = h("div", { class: "trusted-computer" },
+      h("h3", null, "Ops computers"),
+      h("p", null, "Office computers often can’t find their location, so staff get asked for a reason every time. Trust a station’s ops computer and clock-ins on it are saved as at that station, with no location check. Set it up on the computer itself, in the browser staff use – you stay signed in."),
+      mine
+        ? h("p", { class: "notice" }, `This computer is trusted as ${mine.name} (${mine.station}). `, untrust)
+        : h("div", null,
+            h("div", { class: "form-grid" },
+              h("label", { class: "field" }, h("span", null, "Station"), st2),
+              h("label", { class: "field" }, h("span", null, "Name"), nm2)),
+            trust));
+
+    return h("details", { class: "panel" }, h("summary", null, `Time clock iPads and ops computers (${kiosks.filter((k) => k.active).length})`),
       list,
+      h("h3", null, "iPads"),
+      h("p", null, "A station iPad where staff clock in and out by typing their kennitala. Set it up on the iPad itself: sign in there, open this page and press the button. Kennitölur are added on the People page."),
       h("div", { class: "form-grid" },
         h("label", { class: "field" }, h("span", null, "Station"), st),
         h("label", { class: "field" }, h("span", null, "Name"), nm)),
-      go, msg,
-      h("p", { class: "fineprint" }, "Lost or replaced iPad? Switch it off here – it stops working straight away."));
+      go,
+      computers,
+      msg,
+      h("p", { class: "fineprint" }, "Lost or replaced iPad or computer? Switch it off in the list – it stops working straight away."));
   }
 
   // ---------------- Excel export ----------------
