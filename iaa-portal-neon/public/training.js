@@ -166,6 +166,31 @@
   // ------------------------------------------------------------------
   // Shared pieces
   // ------------------------------------------------------------------
+  // ----- Countersignatures (database update 57)
+  // A certificate signed by the learner themselves, or by a shared account
+  // (admin@iaa.is, ops@iaa.is – "IAA Management"), is countersigned by another named manager.
+  const SHARED_SIGNERS = ["admin@iaa.is", "ops@iaa.is"];
+  function needsCountersign(c) {
+    if (!c || c.revoked_at || c.countersigned_at || !("countersigned_at" in c)) return false;
+    return (!!c.signer_profile_id && c.signer_profile_id === c.profile_id) ||
+      SHARED_SIGNERS.indexOf(String(c.signer_email || "").toLowerCase()) !== -1 || c.signer_name === "IAA Management";
+  }
+  function canCountersign(state, c) {
+    return state.profile.role === "management" && SHARED_SIGNERS.indexOf(String(state.profile.email || "").toLowerCase()) === -1 &&
+      c.profile_id !== state.profile.id && c.signer_profile_id !== state.profile.id;
+  }
+  function counterText(c) {
+    return c && c.countersigned_at ? "countersigned by " + c.countersigned_by_name + ", " + fmtDate(c.countersigned_at) : null;
+  }
+
+  // Short column names for the practical assessments matrix.
+  const PRACTICAL_SHORT = {
+    "Marshalling and wing-walking": "Marshal", "Towing and pushback": "Tow", "GPU operation": "GPU", "Air stairs": "Stairs",
+    "Aircraft doors and baggage hold doors": "Doors", "Lavatory servicing": "Lav", "Potable water servicing": "Water",
+    "Aircraft interior cleaning": "Cleaning", "Baggage loading and safe lifting": "Baggage", "Airside driving (company check)": "Driving",
+    "Fire safety and extinguisher use": "Fire", "Turnaround coordination": "Turnaround"
+  };
+
   function tabs(ctx, active) {
     const { h, state } = ctx;
     const canSeeRecords = state.profile.role === "management" || state.profile.role === "station_lead";
@@ -563,6 +588,15 @@
         "div",
         { class: "row" },
         h("button", { class: "btn", type: "button", onclick: function () { certPdf(c, msg, ctx); } }, "Download PDF"),
+        isManagement && needsCountersign(c) && canCountersign(state, c)
+          ? h("button", { class: "btn", type: "button", onclick: async function () {
+              if (!confirm(`Countersign certificate ${c.cert_no} for ${c.learner_name}? Your name goes on it as countersignatory.`)) return;
+              const { error } = await ctx.db.rpc("training_countersign", { p_signoff_id: c.id });
+              if (error) { ctx.setStatus(msg, error.message, true); return; }
+              await ctx.logEvent("training_countersigned", { cert_no: c.cert_no });
+              showCert(main, ctx, id);
+            } }, "Countersign")
+          : null,
         isManagement
           ? h(
               "button",
@@ -603,7 +637,10 @@
               { class: "cert-sig" },
               h("p", { class: "cert-sig-name" }, c.signer_name),
               h("p", null, c.signer_title || ""),
-              h("p", { class: "cert-small" }, "Signed off electronically " + fmtDate(c.signed_at))
+              h("p", { class: "cert-small" }, "Signed off electronically " + fmtDate(c.signed_at)),
+              c.countersigned_at
+                ? h("p", { class: "cert-small cert-counter" }, `Countersigned by ${c.countersigned_by_name}${c.countersigned_by_title ? ", " + c.countersigned_by_title : ""}, ${fmtDate(c.countersigned_at)}`)
+                : needsCountersign(c) ? h("p", { class: "cert-small cert-counter" }, "Awaiting countersignature by another member of management") : null
             ),
             h(
               "div",
@@ -644,6 +681,7 @@
       doc.setFont("times", "italic"); doc.setFontSize(18); doc.setTextColor.apply(doc, navy); doc.text(c.signer_name, 80, 164, { align: "center" });
       doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.text(c.signer_title || "", 80, 174, { align: "center" });
       doc.setTextColor.apply(doc, grey); doc.setFontSize(8); doc.text("Signed off electronically " + fmtDate(c.signed_at), 80, 179, { align: "center" });
+      if (c.countersigned_at) doc.text(`Countersigned by ${c.countersigned_by_name}${c.countersigned_by_title ? ", " + c.countersigned_by_title : ""}, ${fmtDate(c.countersigned_at)}`, 80, 184, { align: "center" });
       doc.setFontSize(8); doc.text("Certificate no.", 217, 160, { align: "center" });
       doc.setFont("courier", "bold"); doc.setFontSize(11); doc.setTextColor.apply(doc, navy); doc.text(c.cert_no, 217, 166, { align: "center" });
       doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor.apply(doc, grey); doc.text("Station: " + (c.station || "–"), 217, 172, { align: "center" });
@@ -706,7 +744,8 @@
           cert: c.cert ? c.cert.cert_no : null,
           signer: c.cert ? c.cert.signer_name : null,
           signed: c.cert ? c.cert.signed_at : null,
-          previous: c.previous.map((p) => ({ code: m.code, title: m.title, date: p.passed_at, cert: p.cert_no, signer: p.signer_name, signed: p.signed_at }))
+          counter: c.cert ? counterText(c.cert) : null,
+          previous: c.previous.map((p) => ({ code: m.code, title: m.title, date: p.passed_at, cert: p.cert_no, signer: p.signer_name, signed: p.signed_at, counter: counterText(p) }))
         };
       });
     const required = rows.filter((r) => r.required);
@@ -796,7 +835,7 @@
               h("td", null, h("b", null, r.code + " "), r.title, h("span", { class: "sub" }, r.part + (r.required ? "" : " · not required for this person"))),
               h("td", null, h("span", { class: "chip " + (r.result === "Pass" ? "chip-pass" : r.result === "Fail" || r.result === "Due" ? "chip-sev-high" : "chip-none") }, r.result)),
               h("td", null, r.date ? fmtDate(r.date) : "–", r.until ? h("span", { class: "sub" }, "valid until " + r.until) : null),
-              h("td", null, r.cert ? [h("span", { class: "mono" }, r.cert), h("span", { class: "sub" }, "Signed off by " + r.signer + ", " + fmtDate(r.signed))] : r.result === "Pass" ? h("span", { class: "sub" }, "Awaiting sign-off") : "–")))))),
+              h("td", null, r.cert ? [h("span", { class: "mono" }, r.cert), h("span", { class: "sub" }, "Signed off by " + r.signer + ", " + fmtDate(r.signed) + (r.counter ? " · " + r.counter : ""))] : r.result === "Pass" ? h("span", { class: "sub" }, "Awaiting sign-off") : "–")))))),
         practicalSection,
         previousRows.length
           ? h("div", null,
@@ -806,7 +845,7 @@
                 h("tbody", null, previousRows.map((r) => h("tr", null,
                   h("td", null, h("b", null, r.code + " "), r.title),
                   h("td", null, fmtDate(r.date)),
-                  h("td", null, h("span", { class: "mono" }, r.cert), h("span", { class: "sub" }, "Signed off by " + (r.signer || "–") + ", " + fmtDate(r.signed)))))))))
+                  h("td", null, h("span", { class: "mono" }, r.cert), h("span", { class: "sub" }, "Signed off by " + (r.signer || "–") + ", " + fmtDate(r.signed) + (r.counter ? " · " + r.counter : "")))))))))
           : null,
         content.length
           ? h("div", null,
@@ -872,7 +911,7 @@
         const titleLines = doc.setFont("helvetica", "bold").setFontSize(9).splitTextToSize(r.code + "  " + r.title, 74);
         const partLines = doc.setFont("helvetica", "normal").setFontSize(7.5).splitTextToSize(r.part + (r.required ? "" : " · not required"), 74);
         const signLines = r.cert
-          ? doc.setFont("helvetica", "normal").setFontSize(7).splitTextToSize("Signed off by " + r.signer + ", " + fmtDate(r.signed), certW)
+          ? doc.setFont("helvetica", "normal").setFontSize(7).splitTextToSize("Signed off by " + r.signer + ", " + fmtDate(r.signed) + (r.counter ? "; " + r.counter : ""), certW)
           : [];
         const leftH = titleLines.length * 4.2 + partLines.length * 3.4;
         const rightH = Math.max(r.cert ? 4.2 + signLines.length * 3.2 : 4.2, r.until ? 4.2 + 2 * 3.2 : 0);
@@ -916,7 +955,7 @@
           txt(r.code + "  " + r.title, L, y, 8.5, "bold", navy);
           txt("Completed " + fmtDate(r.date), L + 92, y, 8, "normal", navy);
           doc.setFont("courier", "bold"); doc.setFontSize(7.5); doc.setTextColor.apply(doc, grey); doc.text(r.cert || "", L + 132, y);
-          txt("Signed off by " + (r.signer || "–") + ", " + fmtDate(r.signed), L + 92, y + 3.6, 7, "normal", grey);
+          txt("Signed off by " + (r.signer || "–") + ", " + fmtDate(r.signed) + (r.counter ? "; " + r.counter : ""), L + 92, y + 3.6, 7, "normal", grey);
           y += 9;
         });
       }
@@ -1033,6 +1072,12 @@
                     "tbody",
                     null,
                     queue.map(function (item) {
+                      if (item.L.profileId === state.profile.id) {
+                        return h("tr", null,
+                          h("td", null, item.L.name, h("span", { class: "sub" }, item.L.station || "No station")),
+                          h("td", null, item.m.title), h("td", null, item.b.best + "%"), h("td", null, fmtDate(item.b.passedAt)),
+                          h("td", null, h("span", { class: "sub" }, "Another manager signs this off")));
+                      }
                       const btn = h(
                         "button",
                         {
@@ -1073,6 +1118,128 @@
           queueStatus
         )
       : null;
+
+    // ----- certificates needing a countersignature (management, database update 57)
+    const counterStatus = h("p", { class: "status", role: "status" });
+    const toCounter = isManagement ? data.certs.filter(needsCountersign) : [];
+    const mineToDo = toCounter.filter((c) => canCountersign(state, c));
+    const nameOf = (c) => { const p = c.profile_id ? peopleById[c.profile_id] : null; return p ? (p.full_name || p.email) : c.learner_name; };
+    const countersign = async function (c) {
+      const { error } = await ctx.db.rpc("training_countersign", { p_signoff_id: c.id });
+      if (error) throw error;
+      await ctx.logEvent("training_countersigned", { cert_no: c.cert_no });
+    };
+    const counterPanel = isManagement && toCounter.length
+      ? h("section", { class: "panel", "aria-labelledby": "counter-h" },
+          h("h2", { id: "counter-h" }, `Needs countersignature: ${toCounter.length}`),
+          h("p", null, "Certificates signed off by the person themselves, or by the shared IAA Management account. Another member of management checks the result and countersigns. You can’t countersign your own training, or a certificate you signed."),
+          mineToDo.length > 1
+            ? h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: async function (e) {
+                const btn = e.currentTarget;
+                if (!confirm(`Countersign ${mineToDo.length} certificates? Your name goes on each one as countersignatory.`)) return;
+                btn.disabled = true;
+                let done = 0;
+                for (const c of mineToDo) {
+                  try { await countersign(c); done += 1; setStatus(counterStatus, `Countersigned ${done} of ${mineToDo.length}…`); }
+                  catch (err) { setStatus(counterStatus, `${c.cert_no}: ${err.message}`, true); btn.disabled = false; return; }
+                }
+                notice = { text: `Countersigned ${done} ${done === 1 ? "certificate" : "certificates"}.` };
+                showRecords(main, ctx);
+              } }, `Countersign all ${mineToDo.length} you can`))
+            : null,
+          h("div", { class: "table-wrap" }, h("table", null,
+            h("thead", null, h("tr", null, h("th", null, "Person"), h("th", null, "Module"), h("th", null, "Signed off by"), h("th", null, ""))),
+            h("tbody", null, toCounter
+              .slice().sort((a, b) => nameOf(a).localeCompare(nameOf(b)) || String(a.module_code).localeCompare(String(b.module_code)))
+              .map(function (c) {
+                const ok = canCountersign(state, c);
+                const btn = ok ? h("button", { class: "btn btn-small", type: "button", onclick: async function () {
+                  btn.disabled = true;
+                  try { await countersign(c); } catch (err) { btn.disabled = false; setStatus(counterStatus, err.message, true); return; }
+                  notice = { text: `Countersigned ${nameOf(c)}: ${c.module_title || c.module}.` };
+                  showRecords(main, ctx);
+                } }, "Countersign") : null;
+                return h("tr", null,
+                  h("td", null, nameOf(c)),
+                  h("td", null, h("a", { href: "#/training/cert/" + c.id }, (c.module_code ? c.module_code + " " : "") + (c.module_title || c.module)), h("span", { class: "sub mono" }, c.cert_no)),
+                  h("td", null, c.signer_name, h("span", { class: "sub" }, fmtDate(c.signed_at) + (c.signer_profile_id && c.signer_profile_id === c.profile_id ? " · own training" : ""))),
+                  h("td", null, btn || h("span", { class: "sub" }, c.profile_id === state.profile.id ? "Your training – another manager countersigns" : "Another manager countersigns")));
+              })))),
+          counterStatus)
+      : null;
+
+    // ----- practical assessments (management)
+    let practicalPanel = null;
+    const skills = T.practical || [];
+    if (isManagement && skills.length) {
+      const prRows = data.practical || [];
+      const byPerson = {};
+      prRows.forEach((r) => { (byPerson[r.profile_id] = byPerson[r.profile_id] || []).push(r); });
+      const extra = Array.from(new Set(prRows.map((r) => r.skill).filter((x) => skills.indexOf(x) === -1))).sort();
+      const cols = skills.concat(extra);
+      const people = data.people.filter((p) => p.active && (recordsStation === "All" || (p.station_codes || []).indexOf(recordsStation) !== -1))
+        .sort((a, b) => (a.full_name || a.email).localeCompare(b.full_name || b.email));
+      const cell = function (st) {
+        if (!st) return h("td", null, h("span", { class: "cell cell-none" }, "–"));
+        if (st.status === "not_yet") return h("td", null, h("span", { class: "cell cell-fail" }, "Not yet"), h("span", { class: "sub" }, shortDate(st.latest.assessed_on)));
+        if (st.status === "due") return h("td", null, h("span", { class: "cell cell-due" }, "Due"), h("span", { class: "sub" }, "since " + shortDate(st.due)));
+        return h("td", null, h("span", { class: "cell cell-cert" }, "✓"), h("span", { class: "sub" + (st.status === "soon" ? " is-soon" : "") }, "until " + shortDate(st.due)));
+      };
+      const matrixRows = people.map(function (p) {
+        const states = practicalState(byPerson[p.id] || []);
+        const current = states.filter((x) => x.status === "current" || x.status === "soon").length;
+        return h("tr", null,
+          h("td", null, h("a", { href: "#/training/record/" + encodeURIComponent("p:" + p.id) }, p.full_name || p.email), h("span", { class: "sub" }, (p.station_codes || []).join(", ") || "No station")),
+          cols.map((sk) => cell(states.find((x) => x.skill === sk))),
+          h("td", null, String(current)));
+      });
+
+      // Record one or more assessments for one person at once.
+      const pick = h("select", { id: "pa-person" }, [h("option", { value: "" }, "Choose a person…")].concat(
+        data.people.filter((p) => p.active && p.id !== state.profile.id)
+          .sort((a, b) => (a.full_name || a.email).localeCompare(b.full_name || b.email))
+          .map((p) => h("option", { value: p.id }, (p.full_name || p.email) + ((p.station_codes || []).length ? " – " + p.station_codes.join(", ") : "")))));
+      const date = h("input", { id: "pa-date", type: "date", value: todayIso(), max: todayIso() });
+      const result = h("select", { id: "pa-result" }, h("option", { value: "competent" }, "Competent"), h("option", { value: "not_yet" }, "Not yet competent – more training needed"));
+      const notes = h("input", { id: "pa-notes", type: "text", placeholder: "Optional, e.g. assessed on a G650 at BIKF" });
+      const boxes = skills.map((sk, i) => h("input", { type: "checkbox", id: "pa-sk-" + i, value: sk }));
+      const pmsg = h("p", { class: "status", role: "status" });
+      const form = h("form", { class: "practical-form", onsubmit: async function (e) {
+        e.preventDefault();
+        const chosen = boxes.filter((b) => b.checked).map((b) => b.value);
+        if (!pick.value) { setStatus(pmsg, "Choose the person assessed.", true); return; }
+        if (!chosen.length) { setStatus(pmsg, "Tick at least one task.", true); return; }
+        const person = peopleById[pick.value];
+        const rows = chosen.map((sk) => ({ profile_id: pick.value, skill: sk, assessed_on: date.value, result: result.value,
+          notes: notes.value.trim() || null, station: (person.station_codes || []).join(", ") || null }));
+        const { error } = await ctx.db.from("practical_signoffs").insert(rows);
+        if (error) { setStatus(pmsg, error.message, true); return; }
+        await ctx.logEvent("practical_signed_off", { profile_id: pick.value, skills: chosen, result: result.value, assessed_on: date.value });
+        notice = { text: `${person.full_name || person.email}: ${chosen.length} ${chosen.length === 1 ? "task" : "tasks"} ${result.value === "competent" ? "signed off as competent" : "recorded as not yet competent"}.` };
+        showRecords(main, ctx);
+      } },
+        h("h3", null, "Record practical assessments"),
+        h("p", { class: "fineprint" }, "Watch the person do each task to its SOP procedure, then tick the tasks assessed. Record only the tasks this person does. Your name goes on each sign-off, and you can’t sign off your own."),
+        h("div", { class: "form-grid" },
+          h("div", { class: "field" }, h("label", { for: "pa-person" }, "Person"), pick),
+          h("div", { class: "field" }, h("label", { for: "pa-date" }, "Assessed on"), date),
+          h("div", { class: "field" }, h("label", { for: "pa-result" }, "Result"), result)),
+        h("fieldset", { class: "pa-tasks" }, h("legend", null, "Tasks assessed"),
+          h("div", { class: "pa-task-grid" }, skills.map((sk, i) => h("label", { class: "choice", for: "pa-sk-" + i }, boxes[i], h("span", null, sk))))),
+        h("div", { class: "field field-wide" }, h("label", { for: "pa-notes" }, "Notes"), notes),
+        h("div", { class: "row" }, h("button", { class: "btn", type: "submit" }, "Sign off")),
+        pmsg);
+
+      practicalPanel = h("section", { class: "panel", "aria-labelledby": "practical-h" },
+        h("h2", { id: "practical-h" }, "Practical assessments"),
+        h("p", null, `Hands-on tasks assessed on the ramp, renewed every 12 months (Training Manual GH-TRN-001). ${prRows.length ? "" : "None are recorded yet."}`),
+        h("div", { class: "table-wrap" }, h("table", { class: "matrix practical-matrix" },
+          h("thead", null, h("tr", null, h("th", null, "Person"), cols.map((sk) => h("th", { title: sk }, PRACTICAL_SHORT[sk] || sk)), h("th", null, "Current"))),
+          h("tbody", null, matrixRows))),
+        h("p", { class: "fineprint" }, "✓ competent (until the renewal date) · Due – renewal overdue · Not yet – more training needed · – not assessed. " +
+          cols.map((sk) => (PRACTICAL_SHORT[sk] || sk) + " " + sk).join(" · ")),
+        form);
+    }
 
     // ----- link old records (management)
     const unlinked = all.filter((L) => !L.profileId && (L.atts.length || L.certs.length));
@@ -1181,6 +1348,7 @@
       ),
       h("p", { class: "fineprint" }, `${shown.length} people, ${fullyDone} with all their required modules passed.`),
       queuePanel,
+      counterPanel,
       linkPanel,
       h(
         "section",
@@ -1189,7 +1357,8 @@
         h("div", { class: "table-wrap" }, h("table", { class: "matrix" }, h("thead", null, head), h("tbody", null, rows))),
         h("p", { class: "fineprint" }, "★ certified (select to view) · ✓ passed, awaiting sign-off · % best score so far · n/a not required (other station)"),
         h("p", { class: "fineprint" }, MODULES.map((m) => m.code + " " + m.title).join(" · "))
-      )
+      ),
+      practicalPanel
     );
   }
 
