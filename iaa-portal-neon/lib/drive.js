@@ -119,4 +119,23 @@ async function rename(id, name) {
 }
 const folderUrl = (id) => `https://drive.google.com/drive/folders/${id}`;
 
-module.exports = { configured, serviceAccount, rootFolder, alive, findFolder, makeFolder, folder, upload, replace, rename, safeName, folderUrl };
+// The files directly in a folder (not in the bin): id, name, mimeType, modifiedTime.
+async function list(folderId) {
+  const out = [];
+  let pageToken = "";
+  do {
+    const qs = encodeURIComponent(`'${quote(folderId)}' in parents and trashed = false`);
+    const r = await gfetch(`${DRIVE}/files?q=${qs}&fields=nextPageToken,files(id,name,mimeType,modifiedTime,size)&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true` + (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : ""));
+    const j = await r.json();
+    (j.files || []).forEach((f) => out.push(f));
+    pageToken = j.nextPageToken || "";
+  } while (pageToken);
+  return out;
+}
+// A file's contents, as a Buffer.
+async function download(id) {
+  const r = await gfetch(`${DRIVE}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`);
+  return Buffer.from(await r.arrayBuffer());
+}
+
+module.exports = { configured, serviceAccount, rootFolder, alive, findFolder, makeFolder, folder, upload, replace, rename, safeName, folderUrl, list, download };
