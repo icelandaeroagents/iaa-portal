@@ -192,7 +192,9 @@ function buildRecord(person, atts, certs, practical) {
         result: isCurrent(c) ? "Pass" : c.status === "due" ? "Due" : c.status === "failed" ? "Fail" : "Not taken",
         date: c.completedAt, until: c.due && c.status !== "due" ? shortDate(c.due) : null,
         cert: c.cert ? c.cert.cert_no : null, signer: c.cert ? c.cert.signer_name : null, signed: c.cert ? c.cert.signed_at : null,
-        previous: c.previous.map((p) => ({ code: m.code, title: m.title, date: p.passed_at, cert: p.cert_no, signer: p.signer_name, signed: p.signed_at }))
+        counter: c.cert && c.cert.countersigned_at ? "countersigned by " + c.cert.countersigned_by_name + ", " + fmtDate(c.cert.countersigned_at) : null,
+        previous: c.previous.map((p) => ({ code: m.code, title: m.title, date: p.passed_at, cert: p.cert_no, signer: p.signer_name, signed: p.signed_at,
+          counter: p.countersigned_at ? "countersigned by " + p.countersigned_by_name + ", " + fmtDate(p.countersigned_at) : null }))
       };
     });
   const required = rows.filter((r) => r.required);
@@ -235,7 +237,7 @@ function trainingPdf(rec) {
   rec.rows.forEach(function (r) {
     const titleLines = split(r.code + "  " + r.title, 74, 9, "bold");
     const partLines = split(r.part + (r.required ? "" : " · not required"), 74, 7.5);
-    const signLines = r.cert ? split("Signed off by " + r.signer + ", " + fmtDate(r.signed), certW, 7) : [];
+    const signLines = r.cert ? split("Signed off by " + r.signer + ", " + fmtDate(r.signed) + (r.counter ? "; " + r.counter : ""), certW, 7) : [];
     const leftH = titleLines.length * 4.2 + partLines.length * 3.4;
     const rightH = Math.max(r.cert ? 4.2 + signLines.length * 3.2 : 4.2, r.until ? 4.2 + 2 * 3.2 : 0);
     const rowH = Math.max(11, Math.max(leftH, rightH) + 4);
@@ -278,7 +280,7 @@ function trainingPdf(rec) {
       txt(r.code + "  " + r.title, L, y, 8.5, "bold", navy);
       txt("Completed " + fmtDate(r.date), L + 92, y, 8, "normal", navy);
       doc.setFont("courier", "bold"); doc.setFontSize(7.5); doc.setTextColor.apply(doc, grey); doc.text(clean(r.cert || ""), L + 132, y);
-      txt("Signed off by " + (r.signer || "–") + ", " + fmtDate(r.signed), L + 92, y + 3.6, 7, "normal", grey);
+      txt("Signed off by " + (r.signer || "–") + ", " + fmtDate(r.signed) + (r.counter ? "; " + r.counter : ""), L + 92, y + 3.6, 7, "normal", grey);
       y += 9;
     });
   }
@@ -308,7 +310,8 @@ async function trainingDue() {
   return (await q(`
     select p.id, p.email, p.full_name, p.job_title, p.station_codes,
            concat_ws(' | ', coalesce(p.full_name, p.email), coalesce(p.job_title, ''), array_to_string(p.station_codes, ','),
-             (select count(*) || ':' || coalesce(max(s.signed_at)::text, '') || ':' || coalesce(max(s.revoked_at)::text, '')
+             (select count(*) || ':' || coalesce(max(s.signed_at)::text, '') || ':' || coalesce(max(s.revoked_at)::text, '') ||
+                     ':' || coalesce(max((to_jsonb(s) ->> 'countersigned_at')), '')
                 from public.training_signoffs s where s.profile_id = p.id),
              (select count(*) || ':' || coalesce(max(x.created_at)::text, '') from public.practical_signoffs x where x.profile_id = p.id)) as stamp,
            d.stamp as filed_stamp, d.folder_id, d.file_id, d.title as filed_title
@@ -327,7 +330,7 @@ async function fileTraining(p, sameNames) {
   const fileName = `Training record – ${folderName}.pdf`;
   const [a, c, x] = await Promise.all([
     q("select module, passed, attempted_at from public.training_attempts where profile_id = $1 order by attempted_at", [p.id]),
-    q("select module, cert_no, passed_at, signed_at, signer_name, revoked_at from public.training_signoffs where profile_id = $1 and revoked_at is null", [p.id]),
+    q("select module, cert_no, passed_at, signed_at, signer_name, revoked_at, to_jsonb(s) ->> 'countersigned_by_name' as countersigned_by_name, to_jsonb(s) ->> 'countersigned_at' as countersigned_at from public.training_signoffs s where profile_id = $1 and revoked_at is null", [p.id]),
     q("select id, skill, assessed_on::text as assessed_on, result, assessor_name, notes from public.practical_signoffs where profile_id = $1", [p.id])
   ]);
   const person = { name: name, job: p.job_title || "", stations: p.station_codes || [] };
