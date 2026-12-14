@@ -1,7 +1,13 @@
 /* Iceland Aero Agents – Staff Portal
    Games: Flight, Crosswind Landing, Marshal Me In and Apron Tetris.
    Each game has its own staff leaderboard (this month and all time).
-   For breaks only. Needs database updates 37 and 38. */
+   For breaks only. Needs database updates 37 and 38.
+
+   Games open only when the person is up to date (December 2026): no
+   training overdue or not started, every policy confirmed, recent
+   briefings marked as read, and no expired passes or certificates.
+   Otherwise the Games page lists what to do first, with links. Shared
+   accounts (admin@iaa.is, ops@iaa.is) have no training and are not checked. */
 (function () {
   "use strict";
 
@@ -196,8 +202,66 @@
     { id: "pushback", icon: "🚜", title: "Pushback Pro", blurb: "Push five jets back onto the taxiway – line up, and mind the wingtips.", play: pushbackGame }
   ];
 
+  // ==================================================================
+  // Up to date first: what stands between this person and the games
+  // ==================================================================
+  const SHARED = ["admin@iaa.is", "ops@iaa.is"];
+  const BRIEFING_DAYS = 30;          // briefings published in the last 30 days must be read
+
+  async function outstanding(ctx) {
+    const p = ctx.state.profile;
+    if (SHARED.indexOf(String(p.email || "").toLowerCase()) !== -1) return [];
+    if (!window.IAAOutstanding || !window.TRAINING) return [];
+    let since = new Date(Date.now() - BRIEFING_DAYS * 86400000);
+    if (p.created_at && new Date(p.created_at) > since) since = new Date(p.created_at);
+    const [atts, certs, pols, reads, creds, briefs, bReads] = await Promise.all([
+      ctx.db.from("training_attempts").select("module, attempted_at").eq("profile_id", p.id).eq("passed", true),
+      ctx.db.from("training_signoffs").select("module, passed_at, signed_at").eq("profile_id", p.id).is("revoked_at", null),
+      ctx.db.from("documents").select("id, title, version, requires_ack").eq("kind", "policy").order("sort_order"),
+      ctx.db.from("document_reads").select("document_id, version").eq("profile_id", p.id),
+      ctx.db.from("credentials").select("kind, label, expires_on").eq("profile_id", p.id),
+      ctx.db.from("briefings").select("id, issue_no, title, published_at").gte("published_at", since.toISOString()).order("issue_no"),
+      ctx.db.from("briefing_reads").select("briefing_id").eq("profile_id", p.id)
+    ]);
+    // If the check itself can't load, don't lock anyone out.
+    if ([atts, certs, pols, reads].some((r) => r.error)) return [];
+    const ok = (r) => (r.error ? [] : r.data || []);
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Atlantic/Reykjavik" });
+    const o = window.IAAOutstanding.compute({
+      T: window.TRAINING, stations: p.station_codes || [], today: today,
+      attempts: ok(atts), certs: ok(certs), policies: ok(pols), reads: ok(reads), credentials: ok(creds), practical: []
+    });
+    const items = [];
+    // Training "due soon" doesn't block – only not started or overdue.
+    o.training.filter((x) => !/^Due /.test(x[1])).forEach((x) => items.push({ kind: "Training", what: x[0], note: x[1], href: "#/training" }));
+    o.policies.forEach((x) => items.push({ kind: "Policy", what: x[0], note: x[1], href: "#/policies" }));
+    const read = {}; ok(bReads).forEach((r) => { read[r.briefing_id] = true; });
+    ok(briefs).filter((b) => !read[b.id]).forEach((b) => items.push({ kind: "Briefing", what: `#${b.issue_no} ${b.title || "Briefing"}`, note: "Read it and select “I’ve read this briefing”", href: "#/briefings/" + b.issue_no }));
+    // Expired passes and certificates block; "expires soon" doesn't.
+    o.passes.filter((x) => /^Expired/.test(x[1])).forEach((x) => items.push({ kind: "Pass or certificate", what: x[0], note: x[1], href: "#/passes" }));
+    return items;
+  }
+
+  function locked(main, ctx, items) {
+    const { h, fill, pageHead } = ctx;
+    const groups = {};
+    items.forEach((x) => { (groups[x.kind] = groups[x.kind] || []).push(x); });
+    fill(main,
+      pageHead("Games", "Short aviation games for your break, each with a staff leaderboard."),
+      h("section", { class: "panel game-locked", "aria-labelledby": "gl-h" },
+        h("h2", { id: "gl-h" }, "🔒 Games open when you’re up to date"),
+        h("p", null, `You have ${items.length} ${items.length === 1 ? "thing" : "things"} to do first. Once ${items.length === 1 ? "it’s" : "they’re"} done, come back and play.`),
+        Object.keys(groups).map((k) => h("div", { class: "game-locked-group" },
+          h("h3", null, { Training: "Training", Policy: "Policies to read and confirm", Briefing: "Briefings to read", "Pass or certificate": "Passes and certificates to renew" }[k] || k),
+          h("ul", null, groups[k].map((x) => h("li", null, h("a", { href: x.href }, x.what), h("span", { class: "sub" }, " – " + x.note))))))),
+      h("p", { class: "fineprint" }, "Training due in the next 30 days and passes expiring soon don’t lock the games – but don’t leave them too late."));
+  }
+
   async function render(main, ctx) {
     if (stopCurrent) { stopCurrent(); stopCurrent = null; }
+    let todo = [];
+    try { todo = await outstanding(ctx); } catch (e) { todo = []; }
+    if (todo.length) return locked(main, ctx, todo);
     const m = location.hash.match(/^#\/game\/([a-z]+)/);
     const def = m && GAMES.find((x) => x.id === m[1]);
     if (def) return def.play(main, ctx, def);

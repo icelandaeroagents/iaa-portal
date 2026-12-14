@@ -2311,3 +2311,11 @@ a.ticker-line:hover { border-color: var(--brand-strong); }
 .approval-action { border-top: 1px solid var(--line); padding-top: 0.75rem; margin-top: 0.25rem; }
 .approval-action .field { max-width: 36rem; }
 #mn-approval-h .chip { vertical-align: middle; font-size: 0.8rem; margin-left: 0.4rem; }
+
+/* Games locked until up to date */
+.game-locked h2 { margin-bottom: 0.4rem; }
+.game-locked-group { margin-top: 1rem; }
+.game-locked-group h3 { font-size: 1rem; margin: 0 0 0.35rem; }
+.game-locked-group ul { margin: 0; padding-left: 1.2rem; }
+.game-locked-group li { margin: 0.2rem 0; }
+.game-locked-group .sub { color: var(--muted); }
