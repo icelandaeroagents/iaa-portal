@@ -147,7 +147,7 @@
     const link = (path, label) => folders[path] ? h("a", { class: "btn btn-quiet btn-small", href: "https://drive.google.com/drive/folders/" + folders[path], target: "_blank", rel: "noopener" }, label) : null;
     const done = (kind) => rows.filter((r) => r.kind === kind && r.file_url);
     const latest = (list) => list.reduce((m, r) => (!m || String(r.filed_at) > String(m) ? r.filed_at : m), null);
-    const training = done("training"), reports = done("report");
+    const training = done("training"), reports = done("report"), manuals = done("manual");
     const problems = rows.filter((r) => r.error && r.tries > 0);
     const ready = cfg && cfg.google && cfg.folder;
     const msg = h("p", { class: "status", role: "status" });
@@ -157,7 +157,7 @@
       now.disabled = true; setStatus(msg, "Filing… this can take a minute the first time.");
       const r = await fileNow();
       if (r.error) { setStatus(msg, r.error, true); now.disabled = false; return; }
-      const n = (r.training || []).length + (r.reports || []).length;
+      const n = (r.training || []).length + (r.reports || []).length + (r.manuals || []).length;
       setStatus(msg, r.skipped ? r.skipped : n ? `Filed ${many(n, "document", "documents")}.` + (r.waiting ? ` ${r.waiting} still waiting – the next run carries on.` : "") : "Nothing new to file.");
       setTimeout(redraw, 1200);
     });
@@ -175,13 +175,15 @@
       h("p", null, "Every 10 minutes, in the same Google Drive folder as the Notion backups:"),
       h("ul", null,
         h("li", null, h("b", null, "Training records / <name>"), " – each person’s training record as a PDF, updated each time they are signed off (Drive keeps earlier versions under File → Version history)."),
-        h("li", null, h("b", null, "Reports / <year>"), " – a PDF copy of each report with its photos, made a few minutes after it is submitted. Confidential and anonymous reporters are never named.")),
+        h("li", null, h("b", null, "Reports / <year>"), " – a PDF copy of each report with its photos, made a few minutes after it is submitted. Confidential and anonymous reporters are never named."),
+        h("li", null, h("b", null, "Manuals – approved / <reference and revision>"), " – each manual approved on the Manuals page: the approved Word file and its approval record PDF.")),
       ready ? null : h("p", { class: "notice" }, "This uses the same Google service account and Shared drive as the Notion backup – finish “Setting up” below first."),
       h("div", { class: "stat-grid" },
         h("div", { class: "stat" }, h("span", { class: "stat-n" }, String(training.length)), h("span", { class: "stat-label" }, "Training records" + (latest(training) ? " · last " + when(latest(training)) : ""))),
         h("div", { class: "stat" }, h("span", { class: "stat-n" }, String(reports.length)), h("span", { class: "stat-label" }, "Reports" + (latest(reports) ? " · last " + when(latest(reports)) : ""))),
+        manuals.length ? h("div", { class: "stat" }, h("span", { class: "stat-n" }, String(manuals.length)), h("span", { class: "stat-label" }, "Approved manuals" + (latest(manuals) ? " · last " + when(latest(manuals)) : ""))) : null,
         problems.length ? h("div", { class: "stat is-bad" }, h("span", { class: "stat-n" }, String(problems.length)), h("span", { class: "stat-label" }, "Couldn’t be filed")) : null),
-      h("div", { class: "row" }, link("Training records", "Open Training records"), link("Reports", "Open Reports"), now, problems.length ? retry : null),
+      h("div", { class: "row" }, link("Training records", "Open Training records"), link("Reports", "Open Reports"), link("Manuals – approved", "Open approved manuals"), now, problems.length ? retry : null),
       msg,
       problems.length ? h("details", { open: true },
         h("summary", null, `Problems (${problems.length})`),
@@ -189,7 +191,7 @@
         h("p", { class: "fineprint" }, "Each is tried again every 10 minutes, up to 12 times. Fix the cause (for example the service account’s access to the Shared drive), then press Try again.")) : null,
       recent.length ? h("details", null,
         h("summary", null, "Recently filed"),
-        h("ul", null, recent.map((r) => h("li", null, h("a", { href: r.file_url, target: "_blank", rel: "noopener" }, (r.kind === "training" ? "Training record – " : "Report ") + (r.title || r.item_key)), " · " + when(r.filed_at))))) : null);
+        h("ul", null, recent.map((r) => h("li", null, h("a", { href: r.file_url, target: "_blank", rel: "noopener" }, (r.kind === "training" ? "Training record – " : r.kind === "manual" ? "Approved manual – " : "Report ") + (r.title || r.item_key)), " · " + when(r.filed_at))))) : null);
   }
 
   window.IAABackups = { render };
