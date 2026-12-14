@@ -9,6 +9,10 @@
          certificate, a practical assessment, or a certificate revoked. The
          same file is updated, so the link stays the same and Google Drive
          keeps the earlier versions (File → Version history).
+     Manuals – approved/GH-SMS-001 Rev 2.0 – Safety Management System Manual/
+         Each manual approved in the portal (database update 58): the
+         approved Word file and its approval record (who reviewed, checked
+         and approved it, and when). Filed once per approved version.
      Reports/<Year>/R-0012 – 2026-12-04 – Incident – BIKF.pdf
          A copy of each report, made a few minutes after it is submitted (so
          its photos are in), with the photos. Confidential and anonymous
@@ -37,7 +41,7 @@ const { jsPDF } = require("../public/vendor/jspdf-2.5.1.umd.min.js");
 const BUDGET_MS = Number(process.env.DRIVE_BUDGET_MS || 200000);   // work per run (the function may run 300 s)
 const MAX_TRIES = 12;                                               // then it waits for "Try again" on the Backups page
 const LOCK = 5405401;                                               // only one run at a time
-const TRAINING_FOLDER = "Training records", REPORTS_FOLDER = "Reports";
+const TRAINING_FOLDER = "Training records", REPORTS_FOLDER = "Reports", MANUALS_FOLDER = "Manuals – approved";
 
 // ----------------------------------------------------------------------
 // Database
@@ -480,6 +484,110 @@ async function fileReport(r) {
 }
 
 // ----------------------------------------------------------------------
+// Approved manuals (database update 58)
+// ----------------------------------------------------------------------
+const STEP_LABELS = { owner: "1. Owner review", compliance: "2. Compliance check", approval: "3. Approval" };
+const STEP_STATEMENTS = {
+  owner: "Reviewed by the document owner: the content is correct, complete and matches how we work.",
+  compliance: "Checked by the Quality & Compliance Manager against Regulation (EU) 2025/20 and Icelandic Regulation 75/2016.",
+  approval: "Approved for issue by the Accountable Manager. The issue date is the date of approval."
+};
+const manualLabel = (m) => [m.reference || m.title, m.approved_revision ? "Rev " + m.approved_revision : null].filter(Boolean).join(" ");
+// "GH-SMS-001 Rev 2.0 – Safety Management System Manual", or "Data Protection Policy Rev 3.1" when there is no reference
+const manualName = (m) => (m.reference ? `${manualLabel(m)} – ${m.title}` : manualLabel(m));
+
+async function manualsDue() {
+  try {
+    return (await q(`
+      select m.id, m.title, m.reference, m.approved_revision, m.approved_hash, m.issue_date::text as issue_date,
+             m.approved_at, m.approved_by_name, m.approved_by_title, m.owner_post, m.file_name, m.drive_name
+        from public.manuals m
+        left join public.drive_files d on d.kind = 'manual' and d.item_key = m.id || ':' || m.approved_hash
+       where m.status = 'approved' and m.approved_hash = m.content_hash
+         and d.file_id is null and coalesce(d.tries, 0) < $1
+       order by m.sort_order, m.id limit 50`, [MAX_TRIES])).rows;
+  } catch (e) {
+    if (/does not exist/.test(e.message)) return [];   // before database update 58
+    throw e;
+  }
+}
+
+function approvalPdf(m, sigs, changes, filedAt) {
+  const { doc, frame, txt, split } = pdfKit();
+  frame();
+  txt("ICELAND AERO AGENTS", W / 2, 26, 16, "bold", teal, { align: "center" });
+  txt("Íslenska flugafgreiðslufélagið ehf.  ·  BIKF  ·  BIRK  ·  BIAR", W / 2, 32, 8, "normal", grey, { align: "center" });
+  txt("APPROVAL RECORD", W / 2, 46, 20, "bold", navy, { align: "center" });
+  let y = 58;
+  const titleLines = split(m.title, R - L, 13, "bold");
+  txt(titleLines, W / 2, y, 13, "bold", navy, { align: "center" });
+  y += titleLines.length * 6 + 6;
+  const field = function (label, value) {
+    if (!value) return;
+    const lines = split(value, R - L - 46, 10, "bold");
+    txt(label, L, y, 9, "normal", grey); txt(lines, L + 46, y, 10, "bold", navy); y += 4.8 * lines.length + 2;
+  };
+  field("Reference", m.reference || "–");
+  field("Revision", m.approved_revision || "–");
+  field("Issue date", m.issue_date ? fmtDate(m.issue_date) : fmtDate(m.approved_at));
+  field("Document owner", m.owner_post);
+  field("Approved file", m.drive_name || m.file_name);
+  field("File fingerprint", (m.approved_hash || "") + " (MD5 – identifies the exact file approved)");
+  y += 4;
+
+  doc.setFillColor(232, 244, 241); doc.rect(L - 2, y - 5, R - L + 4, 8, "F");
+  txt("Step", L, y, 9, "bold", navy); txt("Signed by", L + 44, y, 9, "bold", navy); txt("Date and time", L + 118, y, 9, "bold", navy);
+  y += 8;
+  ["owner", "compliance", "approval"].forEach(function (step) {
+    const s = sigs.find((x) => x.step === step);
+    const stmt = split(STEP_STATEMENTS[step], R - L - 44, 7.5);
+    const note = s && s.note ? split("Note: " + s.note, R - L - 44, 7.5) : [];
+    const who = s ? split(s.signer_name + (s.signer_title ? ", " + s.signer_title : ""), 70, 9.5, "bold") : ["Not signed"];
+    const top = who.length * 4.4 + 0.4;
+    const rowH = Math.max(12, top + (stmt.length + note.length) * 3.4 + 6);
+    if (y + rowH > H - 30) { doc.addPage(); frame(); y = 24; }
+    txt(STEP_LABELS[step], L, y, 9.5, "bold", teal);
+    txt(who, L + 44, y, 9.5, "bold", s ? navy : red);
+    if (s) txt(when(s.signed_at), L + 118, y, 9, "normal", navy);
+    txt(stmt, L + 44, y + top, 7.5, "normal", grey);
+    if (note.length) txt(note, L + 44, y + top + stmt.length * 3.4, 7.5, "normal", navy);
+    y += rowH;
+    doc.setDrawColor(210, 225, 221); doc.setLineWidth(0.2); doc.line(L - 2, y - 5, R + 2, y - 5);
+  });
+
+  if (changes.length) {
+    y += 2;
+    if (y + 16 > H - 30) { doc.addPage(); frame(); y = 24; }
+    txt("Changes requested during review", L, y, 10, "bold", navy); y += 6;
+    changes.forEach(function (c) {
+      const lines = split(`${when(c.signed_at)} – ${c.signer_name}: ${c.note || ""}`, R - L, 8);
+      if (y + lines.length * 3.8 > H - 30) { doc.addPage(); frame(); y = 24; }
+      txt(lines, L, y, 8, "normal", grey); y += lines.length * 3.8 + 2;
+    });
+  }
+  const foot = split(`Signed in the IAA Staff Portal by each person with their own account. Filed in Google Drive on ${when(filedAt)}, together with the approved Word file. A later revision needs its own approval record.`, W - 44, 7);
+  txt(foot, W / 2, H - 20, 7, "normal", grey, { align: "center" });
+  return pdfBuffer(doc);
+}
+
+async function fileManual(m) {
+  const [sg, dx] = await Promise.all([
+    q("select step, signer_name, signer_title, signed_at, note, void_at from public.manual_signatures where manual_id = $1 and content_hash = $2 order by signed_at", [m.id, m.approved_hash]),
+    q("select docx, html from public.manuals where id = $1", [m.id])
+  ]);
+  const sigs = sg.rows.filter((s) => s.step !== "changes" && !s.void_at);
+  const changes = sg.rows.filter((s) => s.step === "changes");
+  const label = manualLabel(m);
+  const folderId = await folderAt([MANUALS_FOLDER, manualName(m)]);
+  const row = dx.rows[0] || {};
+  if (row.docx) await drive.upload(`${manualName(m)}.docx`, folderId, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", Buffer.from(row.docx, "base64"));
+  else await drive.upload(`${manualName(m)}.html`, folderId, "text/html", Buffer.from(row.html || "", "utf8"));
+  const pdf = await drive.upload(`${label} – approval record.pdf`, folderId, "application/pdf", approvalPdf(m, sigs, changes, new Date()));
+  await remember("manual", m.id + ":" + m.approved_hash, { title: manualName(m), folder_id: folderId, file_id: pdf.id, file_url: drive.folderUrl(folderId), stamp: m.approved_hash, filed_at: new Date(), tries: 0, error: null });
+  return label;
+}
+
+// ----------------------------------------------------------------------
 // One run
 // ----------------------------------------------------------------------
 async function tick() {
@@ -489,7 +597,7 @@ async function tick() {
     const got = (await client.query("select pg_try_advisory_lock($1) as ok", [LOCK])).rows[0].ok;
     if (!got) return { skipped: "already running" };
     const started = Date.now();
-    const out = { training: [], reports: [], problems: [] };
+    const out = { training: [], reports: [], manuals: [], problems: [] };
     const timeLeft = () => Date.now() - started < BUDGET_MS;
 
     const people = await trainingDue();
@@ -509,7 +617,13 @@ async function tick() {
       try { out.reports.push(await fileReport(r)); }
       catch (e) { out.problems.push(`${reportNumber(r.id)}: ${e.message}`); await failed("report", r.id, reportNumber(r.id), e); }
     }
-    out.waiting = Math.max(0, people.length + reports.length - out.training.length - out.reports.length - out.problems.length);
+    const manuals = await manualsDue();
+    for (const m of manuals) {
+      if (!timeLeft()) break;
+      try { out.manuals.push(await fileManual(m)); }
+      catch (e) { out.problems.push(`${manualLabel(m)}: ${e.message}`); await failed("manual", m.id + ":" + m.approved_hash, manualName(m), e); }
+    }
+    out.waiting = Math.max(0, people.length + reports.length + manuals.length - out.training.length - out.reports.length - out.manuals.length - out.problems.length);
     return out;
   } finally {
     await client.query("select pg_advisory_unlock($1)", [LOCK]).catch(() => {});
@@ -547,3 +661,4 @@ module.exports.trainingPdf = trainingPdf;
 module.exports.reportPdf = reportPdf;
 module.exports.buildRecord = buildRecord;
 module.exports.tick = tick;
+module.exports.approvalPdf = approvalPdf;
