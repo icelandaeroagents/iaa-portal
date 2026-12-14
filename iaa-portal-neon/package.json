@@ -1,10 +1,13 @@
 {
   "name": "iaa-staff-portal",
   "private": true,
-  "description": "Iceland Aero Agents staff portal. The website is in public/; api/ holds the server function that emails reports.",
-  "engines": { "node": ">=20" },
+  "description": "Iceland Aero Agents staff portal. The website is in public/; api/ holds the server functions.",
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "nodemailer": "6.9.16",
-    "pg": "8.13.1"
+    "pg": "8.13.1",
+    "mammoth": "1.9.1"
   }
 }

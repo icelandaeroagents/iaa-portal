@@ -123,6 +123,9 @@
     "api/drive-files.js": {
       "maxDuration": 300,
       "includeFiles": "public/training-content.js"
+    },
+    "api/manual-import.js": {
+      "maxDuration": 120
     }
   }
 }
