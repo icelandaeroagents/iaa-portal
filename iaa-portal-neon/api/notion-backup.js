@@ -9,7 +9,7 @@
      Page contents/  the text inside each database page, as Markdown
      Pages/          standalone pages (e.g. the SOP manual), as Markdown
      Files/          attached files (gendecs, handling requests …)
-   into "Notion backup YYYY-MM-DD", keeping the 12 newest backups.
+   into "Notion backup YYYY-MM-DD", keeping the 8 newest backups (8 weeks, Data Protection Policy §8).
 
    Covers everything shared with its Notion connection – best a read-only
    connection "IAA Notion Backup" (Notion: Settings → Connections → Develop
@@ -27,7 +27,7 @@ const nodemailer = require("nodemailer");
 
 const NOTION = "https://api.notion.com/v1", NOTION_VERSION = "2025-09-03";
 const DRIVE = "https://www.googleapis.com/drive/v3", UPLOAD = "https://www.googleapis.com/upload/drive/v3";
-const KEEP = 12;                                              // weekly backups kept
+const KEEP = 8;                                               // weekly backups kept
 const BUDGET_MS = Number(process.env.BACKUP_BUDGET_MS || 200000); // work per call (the function may run 300 s)
 const ROWS_PER_PART = 40, FILES_PER_TASK = 25;
 const TZ = "Atlantic/Reykjavik";
@@ -451,7 +451,7 @@ async function doTask(run, t) {
   if (t.kind === "cleanup") {
     const backups = (await listFolders(t.target)).filter((f) => /^Notion backup \d{4}-\d{2}-\d{2}/.test(f.name) && f.id !== run.drive_folder_id)
       .sort((a, b) => (b.createdTime || b.name).localeCompare(a.createdTime || a.name));
-    const old = backups.slice(KEEP - 1);                        // this run + the 11 before it
+    const old = backups.slice(KEEP - 1);                        // this run + the 7 before it
     for (const f of old) await trash(f.id);
     run.counts.removed_old = old.length;
   }
