@@ -2319,3 +2319,10 @@ a.ticker-line:hover { border-color: var(--brand-strong); }
 .game-locked-group ul { margin: 0; padding-left: 1.2rem; }
 .game-locked-group li { margin: 0.2rem 0; }
 .game-locked-group .sub { color: var(--muted); }
+.manual-overview td { vertical-align: top; }
+.manual-overview tr.is-me td { background: var(--info-bg, rgba(8, 143, 131, 0.08)); }
+.manual-overview td:last-child { line-height: 1.6; }
+
+/* Update 59: trainers, certificate copies */
+.pa-task-grid .choice.is-disabled { opacity: 0.45; }
+.copy-cell { display: inline-flex; gap: 0.3rem; flex-wrap: wrap; align-items: center; }

@@ -4,7 +4,11 @@
    and its latest battery / fuel / tank levels.
    – Everyone can read, and log a level check and/or a comment.
    – Management, and station leads for their own stations, add, edit and
-     remove equipment and choose which levels each item tracks. */
+     remove equipment and choose which levels each item tracks.
+   – Linked to the GSE register (database update 59): out of service here
+     takes the register unit out of service with a defect entry; back in
+     service logs a release, and only management or the Maintenance
+     Manager can do that. */
 
 (function () {
   "use strict";
@@ -316,7 +320,8 @@
         h("div", { class: "field" }, h("label", { for: "eq-name" }, "Name"), name),
         h("div", { class: "field" }, h("label", { for: "eq-cat" }, "Type"), cat, cat._list || null,
           isManagement ? h("span", { class: "help" }, "Pick a type or type a new one.") : null),
-        h("div", { class: "field" }, h("label", { for: "eq-status" }, "Status"), status)),
+        h("div", { class: "field" }, h("label", { for: "eq-status" }, "Status"), status,
+          h("span", { class: "sub" }, "If this is linked to the GSE register, the register follows: out of service logs a defect there. Only management or the Maintenance Manager can put it back in service."))),
       h("div", { class: "field field-wide" }, h("span", { class: "label" }, "Levels to track"), levelBoxes),
       h("div", { class: "field field-wide" }, h("label", { for: "eq-loc" }, "Location"), loc),
       h("div", { class: "field field-wide" }, h("label", { for: "eq-notes" }, "Important information or notes"), notes),

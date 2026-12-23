@@ -129,6 +129,12 @@
     if (svc) out.push(`${svc} ${svc === 1 ? "unit is" : "units are"} overdue for service`);
     if (insp) out.push(`${insp} ${insp === 1 ? "vehicle or unit is" : "vehicles or units are"} overdue for inspection`);
     if (pass) out.push(`${pass} ${pass === 1 ? "unit has" : "units have"} an expired airport pass`);
+    // GSE Maintenance Programme §8: recalls and service bulletins checked at least every quarter.
+    if (units.length) {
+      const since = new Date(Date.now() - 92 * 86400000).toISOString().slice(0, 10);
+      const rc = await db.from("fleet_log").select("id").eq("entry_type", "recall").gte("done_on", since).limit(1);
+      if (!rc.error && !(rc.data || []).length) out.push("Quarterly check for recalls and service bulletins is due – log it as “Recall or bulletin” in the register");
+    }
     return out;
   }
 
@@ -485,7 +491,7 @@
         field("make_model", "Make and model"), field("station", "Station"), field("qty", "Quantity"),
         field("serial_no", "Serial number"), field("year_made", "Year"), field("registration_no", "Registration no."),
         field("condition", "Condition"), field("ownership", "Owner or financing"), field("in_service", "In service?"),
-        field("delivered_on", "Delivered or accepted"), field("equipment_id", "Equipment card", "Link to the daily-check card for this unit")]),
+        field("delivered_on", "Delivered or accepted"), field("equipment_id", "Equipment card", "Link to its card on the Equipment page. Out of service then stays the same on both")]),
       section("Service and inspection", [
         field("maintenance_provider", "Maintenance provider"), field("service_interval_months", "Service interval (months)", "From the manufacturer’s manual"),
         field("last_service_on", "Last service"), field("next_due_on", "Next service due (if set)", "Leave empty to calculate from the interval"),

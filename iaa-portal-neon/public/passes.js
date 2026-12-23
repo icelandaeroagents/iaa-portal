@@ -19,6 +19,7 @@
     ["inflight_supplies", "In-flight supplies procedures"],
     ["data_protection", "Data protection training"],
     ["operator_training", "Customer operator training"],
+    ["equipment_training", "Equipment type training (e.g. TPX-50-E)"],
     ["sms_course", "SMS course (management)"],
     ["internal_auditor", "Internal auditor course"],
     ["security_management", "Security management course"],
@@ -30,6 +31,66 @@
   let notice = null;
 
   window.IAAPasses = { render: render, expiringCount: expiringCount };
+
+  // ------------------------------------------------------------------
+  // Certificate copies (database update 59): a PDF or photo per entry,
+  // kept for the training record (Training Manual GH-TRN-001 §7).
+  // ------------------------------------------------------------------
+  const MAX_BYTES = 5 * 1024 * 1024;
+  const TYPES = { "application/pdf": "PDF", "image/jpeg": "photo", "image/png": "image", "image/heic": "photo", "image/webp": "image" };
+  async function fileList(ctx) {
+    const r = await ctx.db.rpc("credential_file_list");
+    const out = {};
+    if (r.error) return null;           // before update 59
+    (r.data || []).forEach((f) => { out[f.credential_id] = f; });
+    return out;
+  }
+  function readFile(file) {
+    return new Promise(function (ok, fail) {
+      const fr = new FileReader();
+      fr.onload = () => ok(String(fr.result).replace(/^data:[^,]*,/, ""));
+      fr.onerror = () => fail(new Error("The file couldn’t be read"));
+      fr.readAsDataURL(file);
+    });
+  }
+  async function saveFile(ctx, credentialId, file) {
+    const type = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : /\.heic$/i.test(file.name) ? "image/heic" : "");
+    if (!TYPES[type]) throw new Error("Choose a PDF or a photo (JPG, PNG, HEIC).");
+    if (file.size > MAX_BYTES) throw new Error("The file is larger than 5 MB. Take a smaller photo or scan.");
+    const data = await readFile(file);
+    const row = { credential_id: credentialId, file_name: file.name.slice(0, 200), mime_type: type, size_bytes: file.size, data: data };
+    const res = await ctx.db.from("credential_files").upsert(row, { onConflict: "credential_id" });
+    if (res.error) throw res.error;
+  }
+  async function openFile(ctx, credentialId, status) {
+    const r = await ctx.db.from("credential_files").select("file_name, mime_type, data").eq("credential_id", credentialId);
+    const f = (r.data || [])[0];
+    if (!f) { ctx.setStatus(status, "The copy isn’t available.", true); return; }
+    const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: f.mime_type }));
+    const a = document.createElement("a");
+    a.href = url; a.download = f.file_name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  function copyCell(ctx, c, files, status, onChange) {
+    const { h } = ctx;
+    if (!files) return null;
+    const f = files[c.id];
+    if (!f) return h("span", { class: "sub" }, "No copy");
+    return h("span", { class: "copy-cell" },
+      h("button", { class: "btn btn-quiet btn-small", type: "button", title: `${f.file_name} – uploaded ${fmtTs(f.uploaded_at)}${f.uploaded_by_name ? " by " + f.uploaded_by_name : ""}`,
+        onclick: function () { openFile(ctx, c.id, status); } }, "📎 Copy"),
+      onChange ? h("button", { class: "btn btn-quiet btn-small", type: "button", onclick: async function () {
+        if (!confirm(`Remove the copy of ${c.label || KIND_LABEL[c.kind]}?`)) return;
+        const { error } = await ctx.db.from("credential_files").delete().eq("credential_id", c.id);
+        if (error) { ctx.setStatus(status, error.message, true); return; }
+        onChange();
+      } }, "Remove copy") : null);
+  }
+  function fmtTs(v) {
+    return new Date(v).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  }
 
   function daysLeft(d) {
     if (!d) return null;
@@ -78,6 +139,7 @@
   }
 
   // A form to add or edit one entry. `people` is only passed for management.
+  let filesReady = false;   // set once update 59 is found
   function editor(ctx, main, item, people, onDone) {
     const { h, setStatus, state } = ctx;
     const kind = h("select", { id: "p-kind" }, KINDS.map((k) => h("option", { value: k[0], selected: item ? item.kind === k[0] : k[0] === "airport_pass" }, k[1])));
@@ -90,6 +152,7 @@
       : null;
     const status = h("p", { class: "status", role: "status" });
     const save = h("button", { class: "btn", type: "submit" }, item ? "Save changes" : "Add");
+    const fileIn = filesReady ? h("input", { id: "p-file", type: "file", accept: "application/pdf,image/*" }) : null;
 
     return h("form", {
       class: "panel",
@@ -101,25 +164,36 @@
           issued_on: issued.value || null, expires_on: expires.value || null, note: note.value.trim() || null,
           profile_id: who ? who.value : state.profile.id
         };
+        const file = fileIn && fileIn.files && fileIn.files[0];
+        if (file && file.size > MAX_BYTES) { setStatus(status, "The file is larger than 5 MB. Take a smaller photo or scan.", true); return; }
         save.disabled = true;
         const res = item
           ? await ctx.db.from("credentials").update(row).eq("id", item.id)
-          : await ctx.db.from("credentials").insert(row);
+          : await ctx.db.from("credentials").insert(row).select("id").single();
+        if (res.error) { save.disabled = false; setStatus(status, res.error.message, true); return; }
+        const id = item ? item.id : res.data.id;
+        if (file) {
+          setStatus(status, "Uploading the copy…");
+          try { await saveFile(ctx, id, file); }
+          catch (err) { save.disabled = false; setStatus(status, "Saved, but the copy wasn’t uploaded: " + err.message, true); return; }
+        }
         save.disabled = false;
-        if (res.error) { setStatus(status, res.error.message, true); return; }
-        notice = { text: item ? "Saved." : "Added. You’ll get an email reminder before it expires." };
+        notice = { text: (item ? "Saved." : "Added. You’ll get an email reminder before it expires.") + (file ? " Copy of the certificate attached." : "") };
         onDone();
       }
     },
       h("h2", null, item ? "Edit" : "Add a pass or certificate"),
-      h("p", { class: "fineprint" }, "Only the type and dates are stored, never card or licence numbers."),
+      h("p", { class: "fineprint" }, fileIn
+        ? "Attach a copy of the certificate for courses and training (a PDF or photo, up to 5 MB) – it goes in your training record. Don’t attach photos of ID cards or licences."
+        : "Only the type and dates are stored, never card or licence numbers."),
       h("div", { class: "form-grid" },
         who ? h("div", { class: "field" }, h("label", { for: "p-who" }, "Person"), who) : null,
         h("div", { class: "field" }, h("label", { for: "p-kind" }, "Type"), kind),
         h("div", { class: "field" }, h("label", { for: "p-label" }, "Name (optional)"), label),
         h("div", { class: "field" }, h("label", { for: "p-issued" }, "Issued"), issued),
         h("div", { class: "field" }, h("label", { for: "p-expires" }, "Expires"), expires),
-        h("div", { class: "field" }, h("label", { for: "p-note" }, "Note"), note)),
+        h("div", { class: "field" }, h("label", { for: "p-note" }, "Note"), note),
+        fileIn ? h("div", { class: "field" }, h("label", { for: "p-file" }, item ? "Replace or add the certificate copy" : "Certificate copy (optional)"), fileIn) : null),
       h("div", { class: "row" }, save, h("button", { class: "btn btn-quiet", type: "button", onclick: onDone }, "Cancel")),
       status);
   }
@@ -127,8 +201,12 @@
   async function showMine(main, ctx, editing) {
     const { h, fill, pageHead, state, setStatus } = ctx;
     fill(main, pageHead("Passes & certificates"), h("p", { class: "empty" }, "Loading…"));
-    const res = await ctx.db.from("credentials").select("*").eq("profile_id", state.profile.id).order("expires_on", { ascending: true, nullsFirst: false });
+    const [res, files] = await Promise.all([
+      ctx.db.from("credentials").select("*").eq("profile_id", state.profile.id).order("expires_on", { ascending: true, nullsFirst: false }),
+      fileList(ctx)
+    ]);
     if (res.error) throw res.error;
+    filesReady = !!files;
     const items = res.data || [];
     const status = h("p", { class: "status", role: "status" });
 
@@ -148,13 +226,14 @@
         h("td", null, c.label || KIND_LABEL[c.kind], c.label ? h("span", { class: "sub" }, KIND_LABEL[c.kind]) : null, c.note ? h("span", { class: "sub" }, c.note) : null),
         h("td", null, fmt(c.expires_on) || "–"),
         h("td", null, statusChip(h, c.expires_on)),
+        files ? h("td", null, copyCell(ctx, c, files, status, () => showMine(main, ctx))) : null,
         h("td", null, h("div", { class: "row row-tight" }, edit, remove)));
     });
 
     const list = items.length
       ? h("div", { class: "table-wrap" },
           h("table", { class: "cards-on-phone" },
-            h("thead", null, h("tr", null, h("th", null, "Pass or certificate"), h("th", null, "Expires"), h("th", null, "Status"), h("th", null, ""))),
+            h("thead", null, h("tr", null, h("th", null, "Pass or certificate"), h("th", null, "Expires"), h("th", null, "Status"), files ? h("th", null, "Copy") : null, h("th", null, ""))),
             h("tbody", null, rows)))
       : h("p", { class: "empty" }, "Nothing added yet. Add your airport passes, permits and certificates so you’re reminded before they expire.");
 
@@ -171,10 +250,13 @@
   async function showEveryone(main, ctx, editing) {
     const { h, fill, pageHead } = ctx;
     fill(main, pageHead("Passes & certificates"), tabs(ctx, main, "everyone"), h("p", { class: "empty" }, "Loading…"));
-    const [cRes, pRes] = await Promise.all([
+    const [cRes, pRes, files] = await Promise.all([
       ctx.db.from("credentials").select("*").order("expires_on", { ascending: true, nullsFirst: false }),
-      ctx.db.from("profiles").select("id, full_name, email, active").order("full_name", { nullsFirst: false })
+      ctx.db.from("profiles").select("id, full_name, email, active").order("full_name", { nullsFirst: false }),
+      fileList(ctx)
     ]);
+    filesReady = !!files;
+    const fstatus = h("p", { class: "status", role: "status" });
     if (cRes.error) throw cRes.error;
     const people = (pRes.data || []).filter((p) => p.active);
     const byId = Object.fromEntries(people.map((p) => [p.id, p]));
@@ -187,9 +269,10 @@
       h("td", null, c.label || KIND_LABEL[c.kind], c.label ? h("span", { class: "sub" }, KIND_LABEL[c.kind]) : null),
       h("td", null, fmt(c.expires_on) || "–"),
       h("td", null, statusChip(h, c.expires_on)),
+      files ? h("td", null, copyCell(ctx, c, files, fstatus, null)) : null,
       h("td", null, h("button", { class: "btn btn-quiet btn-small", type: "button", onclick: function () { showEveryone(main, ctx, c); } }, "Edit")));
     const table = (rows) => h("div", { class: "table-wrap" }, h("table", { class: "cards-on-phone" },
-      h("thead", null, h("tr", null, h("th", null, "Person"), h("th", null, "Pass or certificate"), h("th", null, "Expires"), h("th", null, "Status"), h("th", null, ""))),
+      h("thead", null, h("tr", null, h("th", null, "Person"), h("th", null, "Pass or certificate"), h("th", null, "Expires"), h("th", null, "Status"), files ? h("th", null, "Copy") : null, h("th", null, ""))),
       h("tbody", null, rows.map(row))));
 
     fill(main,
@@ -205,6 +288,7 @@
       h("section", { class: "panel" },
         h("h2", null, "Everything"),
         items.length ? table(items) : h("p", { class: "empty" }, "Nobody has added anything yet."),
-        noneYet.length ? h("p", { class: "fineprint" }, "Nothing recorded yet for: " + noneYet.map((p) => p.full_name || p.email).join(", ")) : null));
+        noneYet.length ? h("p", { class: "fineprint" }, "Nothing recorded yet for: " + noneYet.map((p) => p.full_name || p.email).join(", ")) : null,
+        fstatus));
   }
 })();

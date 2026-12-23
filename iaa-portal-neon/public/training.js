@@ -20,7 +20,16 @@
   let notice = null;          // one-off message for the next page shown
   let recordsStation = "All"; // station filter on the Records page
 
-  window.IAATraining = { render: render, renewalsDue: renewalsDue };
+  window.IAATraining = { render: render, renewalsDue: renewalsDue, attention: attention };
+
+  // Home page (management): certificates this person can countersign.
+  async function attention(ctx) {
+    if (ctx.state.profile.role !== "management") return [];
+    const r = await ctx.db.from("training_signoffs").select("*").is("revoked_at", null);
+    if (r.error) return [];
+    const n = (r.data || []).filter((c) => needsCountersign(c) && canCountersign(ctx.state, c)).length;
+    return n ? [`${n} training ${n === 1 ? "certificate needs" : "certificates need"} your countersignature`] : [];
+  }
 
   // For the Management page: active people with modules due (or due within 30 days).
   async function renewalsDue(ctx) {
@@ -51,6 +60,7 @@
     if (view === "quiz") return showQuiz(main, ctx);
     if (view === "result") return showResult(main, ctx);
     if (view === "records" && canSeeRecords) return showRecords(main, ctx);
+    if (view === "practical" && isTrainer(ctx)) return showPractical(main, ctx);
     if (view === "cert" && parts[1]) return showCert(main, ctx, parts[1]);
     if (view === "record") return showTranscript(main, ctx, parts[1] ? decodeURIComponent(parts[1]) : null);
     if (MODULES.some((m) => m.id === view)) return showModule(main, ctx, view);
@@ -191,15 +201,22 @@
     "Fire safety and extinguisher use": "Fire", "Turnaround coordination": "Turnaround"
   };
 
+  // A ramp trainer who isn't management gets the practical assessments page.
+  function isTrainer(ctx) {
+    const p = ctx.state.profile;
+    return !!p.ramp_trainer && p.role !== "management" && SHARED_SIGNERS.indexOf(String(p.email || "").toLowerCase()) === -1;
+  }
   function tabs(ctx, active) {
     const { h, state } = ctx;
     const canSeeRecords = state.profile.role === "management" || state.profile.role === "station_lead";
-    if (!canSeeRecords) return null;
+    const trainer = isTrainer(ctx);
+    if (!canSeeRecords && !trainer) return null;
     return h(
       "nav",
       { class: "tabs", "aria-label": "Training views" },
       h("a", { href: "#/training", "aria-current": active === "mine" ? "page" : null }, "My training"),
-      h("a", { href: "#/training/records", "aria-current": active === "records" ? "page" : null }, "Records")
+      canSeeRecords ? h("a", { href: "#/training/records", "aria-current": active === "records" ? "page" : null }, "Records") : null,
+      trainer ? h("a", { href: "#/training/practical", "aria-current": active === "practical" ? "page" : null }, "Practical assessments") : null
     );
   }
 
@@ -988,6 +1005,113 @@
   // ------------------------------------------------------------------
   // Records (management and station leads)
   // ------------------------------------------------------------------
+  // ------------------------------------------------------------------
+  // Practical assessments: the matrix and the form. Used by management
+  // (Records) and by ramp trainers (#/training/practical, update 59).
+  // allowed = the tasks this person may assess (null = all).
+  // ------------------------------------------------------------------
+  function practicalSection(ctx, o) {
+    const { h, state, setStatus } = ctx;
+    const skills = T.practical || [];
+    const prRows = o.rows;
+    const byPerson = {};
+    prRows.forEach((r) => { (byPerson[r.profile_id] = byPerson[r.profile_id] || []).push(r); });
+    const extra = Array.from(new Set(prRows.map((r) => r.skill).filter((x) => skills.indexOf(x) === -1))).sort();
+    const cols = skills.concat(extra);
+    const byId = {};
+    o.allPeople.forEach((p) => { byId[p.id] = p; });
+    const people = o.people.slice().sort((a, b) => (a.full_name || a.email || "").localeCompare(b.full_name || b.email || ""));
+    const cell = function (st) {
+      if (!st) return h("td", null, h("span", { class: "cell cell-none" }, "–"));
+      if (st.status === "not_yet") return h("td", null, h("span", { class: "cell cell-fail" }, "Not yet"), h("span", { class: "sub" }, shortDate(st.latest.assessed_on)));
+      if (st.status === "due") return h("td", null, h("span", { class: "cell cell-due" }, "Due"), h("span", { class: "sub" }, "since " + shortDate(st.due)));
+      return h("td", null, h("span", { class: "cell cell-cert" }, "✓"), h("span", { class: "sub" + (st.status === "soon" ? " is-soon" : "") }, "until " + shortDate(st.due)));
+    };
+    const nameOf = (p) => p.full_name || p.email || "Unnamed";
+    const matrixRows = people.map(function (p) {
+      const states = practicalState(byPerson[p.id] || []);
+      const current = states.filter((x) => x.status === "current" || x.status === "soon").length;
+      return h("tr", null,
+        h("td", null, o.linkNames ? h("a", { href: "#/training/record/" + encodeURIComponent("p:" + p.id) }, nameOf(p)) : nameOf(p),
+          h("span", { class: "sub" }, (p.station_codes || []).join(", ") || "No station")),
+        cols.map((sk) => cell(states.find((x) => x.skill === sk))),
+        h("td", null, String(current)));
+    });
+
+    const may = (sk) => !o.allowed || o.allowed.indexOf(sk) !== -1;
+    const pick = h("select", { id: "pa-person" }, [h("option", { value: "" }, "Choose a person…")].concat(
+      o.allPeople.filter((p) => p.id !== state.profile.id)
+        .sort((a, b) => nameOf(a).localeCompare(nameOf(b)))
+        .map((p) => h("option", { value: p.id }, nameOf(p) + ((p.station_codes || []).length ? " – " + p.station_codes.join(", ") : "")))));
+    const date = h("input", { id: "pa-date", type: "date", value: todayIso(), max: todayIso() });
+    const result = h("select", { id: "pa-result" }, h("option", { value: "competent" }, "Competent"), h("option", { value: "not_yet" }, "Not yet competent – more training needed"));
+    const notes = h("input", { id: "pa-notes", type: "text", placeholder: "Optional, e.g. assessed on a G650 at BIKF" });
+    const boxes = skills.map((sk, i) => h("input", { type: "checkbox", id: "pa-sk-" + i, value: sk, disabled: !may(sk) }));
+    const pmsg = h("p", { class: "status", role: "status" });
+    const form = h("form", { class: "practical-form", onsubmit: async function (e) {
+      e.preventDefault();
+      const chosen = boxes.filter((b) => b.checked && !b.disabled).map((b) => b.value);
+      if (!pick.value) { setStatus(pmsg, "Choose the person assessed.", true); return; }
+      if (!chosen.length) { setStatus(pmsg, "Tick at least one task.", true); return; }
+      const person = byId[pick.value];
+      const rows = chosen.map((sk) => ({ profile_id: pick.value, skill: sk, assessed_on: date.value, result: result.value,
+        notes: notes.value.trim() || null, station: (person.station_codes || []).join(", ") || null }));
+      const { error } = await ctx.db.from("practical_signoffs").insert(rows);
+      if (error) { setStatus(pmsg, error.message, true); return; }
+      await ctx.logEvent("practical_signed_off", { profile_id: pick.value, skills: chosen, result: result.value, assessed_on: date.value });
+      notice = { text: `${nameOf(person)}: ${chosen.length} ${chosen.length === 1 ? "task" : "tasks"} ${result.value === "competent" ? "signed off as competent" : "recorded as not yet competent"}.` };
+      o.onSaved();
+    } },
+      h("h3", null, "Record practical assessments"),
+      h("p", { class: "fineprint" }, "Watch the person do each task to its SOP procedure, then tick the tasks assessed. Record only the tasks this person does. Your name goes on each sign-off, and you can’t sign off your own." +
+        (o.allowed ? " As a ramp trainer you can assess only the tasks you are signed off on yourself; the others are greyed out." : "")),
+      h("div", { class: "form-grid" },
+        h("div", { class: "field" }, h("label", { for: "pa-person" }, "Person"), pick),
+        h("div", { class: "field" }, h("label", { for: "pa-date" }, "Assessed on"), date),
+        h("div", { class: "field" }, h("label", { for: "pa-result" }, "Result"), result)),
+      h("fieldset", { class: "pa-tasks" }, h("legend", null, "Tasks assessed"),
+        h("div", { class: "pa-task-grid" }, skills.map((sk, i) => h("label", { class: "choice" + (may(sk) ? "" : " is-disabled"), for: "pa-sk-" + i }, boxes[i], h("span", null, sk))))),
+      h("div", { class: "field field-wide" }, h("label", { for: "pa-notes" }, "Notes"), notes),
+      h("div", { class: "row" }, h("button", { class: "btn", type: "submit", disabled: o.allowed && !o.allowed.length }, "Sign off")),
+      pmsg);
+
+    return h("section", { class: "panel", "aria-labelledby": "practical-h" },
+      h("h2", { id: "practical-h" }, "Practical assessments"),
+      h("p", null, `Hands-on tasks assessed on the ramp, renewed every 12 months (Training Manual GH-TRN-001). ${prRows.length ? "" : "None are recorded yet."}`),
+      h("div", { class: "table-wrap" }, h("table", { class: "matrix practical-matrix" },
+        h("thead", null, h("tr", null, h("th", null, "Person"), cols.map((sk) => h("th", { title: sk }, PRACTICAL_SHORT[sk] || sk)), h("th", null, "Current"))),
+        h("tbody", null, matrixRows))),
+      h("p", { class: "fineprint" }, "✓ competent (until the renewal date) · Due – renewal overdue · Not yet – more training needed · – not assessed. " +
+        cols.map((sk) => (PRACTICAL_SHORT[sk] || sk) + " " + sk).join(" · ")),
+      form);
+  }
+
+  // Ramp trainers (not management): practical assessments only.
+  async function showPractical(main, ctx) {
+    const { h, fill, pageHead, state } = ctx;
+    fill(main, pageHead("Practical assessments"), tabs(ctx, "practical"), h("p", { class: "empty" }, "Loading…"));
+    const [pp, pr] = await Promise.all([
+      ctx.db.rpc("practical_people"),
+      ctx.db.from("practical_signoffs").select("*").order("assessed_on")
+    ]);
+    if (pp.error || pr.error) {
+      fill(main, pageHead("Practical assessments"), tabs(ctx, "practical"), h("p", { class: "notice" }, (pp.error || pr.error).message));
+      return;
+    }
+    const people = pp.data || [];
+    const rows = pr.data || [];
+    const mine = practicalState(rows.filter((r) => r.profile_id === state.profile.id));
+    const allowed = mine.filter((x) => x.status === "current" || x.status === "soon").map((x) => x.skill);
+    fill(main,
+      pageHead("Practical assessments", "As a ramp trainer you assess others on the ramp and record it here (Training Manual GH-TRN-001 §5)."),
+      tabs(ctx, "practical"),
+      noticeBox(ctx),
+      allowed.length
+        ? h("p", { class: "fineprint" }, "You can assess: " + allowed.join(", ") + ".")
+        : h("p", { class: "notice" }, "You aren’t signed off on any practical task yourself yet, so you can’t assess others. Ask management to assess you first."),
+      practicalSection(ctx, { people: people, allPeople: people, rows: rows, allowed: allowed, linkNames: false, onSaved: () => showPractical(main, ctx) }));
+  }
+
   async function showRecords(main, ctx) {
     const { h, fill, pageHead, state, setStatus } = ctx;
     const isManagement = state.profile.role === "management";
@@ -1170,75 +1294,15 @@
 
     // ----- practical assessments (management)
     let practicalPanel = null;
-    const skills = T.practical || [];
-    if (isManagement && skills.length) {
-      const prRows = data.practical || [];
-      const byPerson = {};
-      prRows.forEach((r) => { (byPerson[r.profile_id] = byPerson[r.profile_id] || []).push(r); });
-      const extra = Array.from(new Set(prRows.map((r) => r.skill).filter((x) => skills.indexOf(x) === -1))).sort();
-      const cols = skills.concat(extra);
-      const people = data.people.filter((p) => p.active && (recordsStation === "All" || (p.station_codes || []).indexOf(recordsStation) !== -1))
-        .sort((a, b) => (a.full_name || a.email).localeCompare(b.full_name || b.email));
-      const cell = function (st) {
-        if (!st) return h("td", null, h("span", { class: "cell cell-none" }, "–"));
-        if (st.status === "not_yet") return h("td", null, h("span", { class: "cell cell-fail" }, "Not yet"), h("span", { class: "sub" }, shortDate(st.latest.assessed_on)));
-        if (st.status === "due") return h("td", null, h("span", { class: "cell cell-due" }, "Due"), h("span", { class: "sub" }, "since " + shortDate(st.due)));
-        return h("td", null, h("span", { class: "cell cell-cert" }, "✓"), h("span", { class: "sub" + (st.status === "soon" ? " is-soon" : "") }, "until " + shortDate(st.due)));
-      };
-      const matrixRows = people.map(function (p) {
-        const states = practicalState(byPerson[p.id] || []);
-        const current = states.filter((x) => x.status === "current" || x.status === "soon").length;
-        return h("tr", null,
-          h("td", null, h("a", { href: "#/training/record/" + encodeURIComponent("p:" + p.id) }, p.full_name || p.email), h("span", { class: "sub" }, (p.station_codes || []).join(", ") || "No station")),
-          cols.map((sk) => cell(states.find((x) => x.skill === sk))),
-          h("td", null, String(current)));
+    if (isManagement && (T.practical || []).length) {
+      practicalPanel = practicalSection(ctx, {
+        people: data.people.filter((p) => p.active && (recordsStation === "All" || (p.station_codes || []).indexOf(recordsStation) !== -1)),
+        allPeople: data.people.filter((p) => p.active),
+        rows: data.practical || [],
+        allowed: null,
+        linkNames: true,
+        onSaved: () => showRecords(main, ctx)
       });
-
-      // Record one or more assessments for one person at once.
-      const pick = h("select", { id: "pa-person" }, [h("option", { value: "" }, "Choose a person…")].concat(
-        data.people.filter((p) => p.active && p.id !== state.profile.id)
-          .sort((a, b) => (a.full_name || a.email).localeCompare(b.full_name || b.email))
-          .map((p) => h("option", { value: p.id }, (p.full_name || p.email) + ((p.station_codes || []).length ? " – " + p.station_codes.join(", ") : "")))));
-      const date = h("input", { id: "pa-date", type: "date", value: todayIso(), max: todayIso() });
-      const result = h("select", { id: "pa-result" }, h("option", { value: "competent" }, "Competent"), h("option", { value: "not_yet" }, "Not yet competent – more training needed"));
-      const notes = h("input", { id: "pa-notes", type: "text", placeholder: "Optional, e.g. assessed on a G650 at BIKF" });
-      const boxes = skills.map((sk, i) => h("input", { type: "checkbox", id: "pa-sk-" + i, value: sk }));
-      const pmsg = h("p", { class: "status", role: "status" });
-      const form = h("form", { class: "practical-form", onsubmit: async function (e) {
-        e.preventDefault();
-        const chosen = boxes.filter((b) => b.checked).map((b) => b.value);
-        if (!pick.value) { setStatus(pmsg, "Choose the person assessed.", true); return; }
-        if (!chosen.length) { setStatus(pmsg, "Tick at least one task.", true); return; }
-        const person = peopleById[pick.value];
-        const rows = chosen.map((sk) => ({ profile_id: pick.value, skill: sk, assessed_on: date.value, result: result.value,
-          notes: notes.value.trim() || null, station: (person.station_codes || []).join(", ") || null }));
-        const { error } = await ctx.db.from("practical_signoffs").insert(rows);
-        if (error) { setStatus(pmsg, error.message, true); return; }
-        await ctx.logEvent("practical_signed_off", { profile_id: pick.value, skills: chosen, result: result.value, assessed_on: date.value });
-        notice = { text: `${person.full_name || person.email}: ${chosen.length} ${chosen.length === 1 ? "task" : "tasks"} ${result.value === "competent" ? "signed off as competent" : "recorded as not yet competent"}.` };
-        showRecords(main, ctx);
-      } },
-        h("h3", null, "Record practical assessments"),
-        h("p", { class: "fineprint" }, "Watch the person do each task to its SOP procedure, then tick the tasks assessed. Record only the tasks this person does. Your name goes on each sign-off, and you can’t sign off your own."),
-        h("div", { class: "form-grid" },
-          h("div", { class: "field" }, h("label", { for: "pa-person" }, "Person"), pick),
-          h("div", { class: "field" }, h("label", { for: "pa-date" }, "Assessed on"), date),
-          h("div", { class: "field" }, h("label", { for: "pa-result" }, "Result"), result)),
-        h("fieldset", { class: "pa-tasks" }, h("legend", null, "Tasks assessed"),
-          h("div", { class: "pa-task-grid" }, skills.map((sk, i) => h("label", { class: "choice", for: "pa-sk-" + i }, boxes[i], h("span", null, sk))))),
-        h("div", { class: "field field-wide" }, h("label", { for: "pa-notes" }, "Notes"), notes),
-        h("div", { class: "row" }, h("button", { class: "btn", type: "submit" }, "Sign off")),
-        pmsg);
-
-      practicalPanel = h("section", { class: "panel", "aria-labelledby": "practical-h" },
-        h("h2", { id: "practical-h" }, "Practical assessments"),
-        h("p", null, `Hands-on tasks assessed on the ramp, renewed every 12 months (Training Manual GH-TRN-001). ${prRows.length ? "" : "None are recorded yet."}`),
-        h("div", { class: "table-wrap" }, h("table", { class: "matrix practical-matrix" },
-          h("thead", null, h("tr", null, h("th", null, "Person"), cols.map((sk) => h("th", { title: sk }, PRACTICAL_SHORT[sk] || sk)), h("th", null, "Current"))),
-          h("tbody", null, matrixRows))),
-        h("p", { class: "fineprint" }, "✓ competent (until the renewal date) · Due – renewal overdue · Not yet – more training needed · – not assessed. " +
-          cols.map((sk) => (PRACTICAL_SHORT[sk] || sk) + " " + sk).join(" · ")),
-        form);
     }
 
     // ----- link old records (management)

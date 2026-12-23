@@ -1187,6 +1187,12 @@
       if (window.IAAClock) {
         (await window.IAAClock.attention(db)).forEach((t) => items.push(["#/hours/team", t]));
       }
+      if (window.IAAManuals && window.IAAManuals.attention) {
+        (await window.IAAManuals.attention(sectionCtx()).catch(() => [])).forEach((t) => items.push(["#/manuals", t]));
+      }
+      if (window.IAATraining && window.IAATraining.attention) {
+        (await window.IAATraining.attention(sectionCtx()).catch(() => [])).forEach((t) => items.push(["#/training/records", t]));
+      }
       if (rev && !rev.error) {
         const last = (rev.data || [])[0];
         if (!last || Date.now() - new Date(last.reviewed_at).getTime() > 90 * 86400000) {
@@ -1353,6 +1359,14 @@
             maintBox, h("span", null, "Maintenance Manager"))
         : null;
 
+      // Only shown once database update 59 has been run. Any number of people.
+      const hasTrainerFlag = Object.prototype.hasOwnProperty.call(person, "ramp_trainer");
+      const trainerBox = hasTrainerFlag ? h("input", { type: "checkbox", checked: !!person.ramp_trainer }) : null;
+      const trainerLabel = hasTrainerFlag
+        ? h("label", { class: "choice choice-inline", title: "Records practical assessments for others, for the tasks they are signed off on themselves (Training Manual GH-TRN-001 §5)." },
+            trainerBox, h("span", null, "Ramp trainer"))
+        : null;
+
       // Kennitala for the time clock iPad: typed here, never shown again (only the last four digits).
       const ktBox = hasKennitala
         ? h("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "11", placeholder: ktSet[person.id] ? "New kennitala (to change it)" : "Kennitala (time clock iPad)", "aria-label": "Kennitala for " + label })
@@ -1407,6 +1421,7 @@
             };
             if (rosterBox) changes.roster_names = rosterBox.value.split(",").map((x) => x.trim()).filter(Boolean).join(", ") || null;
             if (maintBox) changes.maintenance_manager = maintBox.checked;
+            if (trainerBox) changes.ramp_trainer = trainerBox.checked;
             if (safetyBox) {
               changes.safety_manager = safetyBox.checked;
               if (changes.safety_manager && changes.role !== "management") {
@@ -1447,7 +1462,7 @@
       return h(
         "tr",
         null,
-        h("td", { class: "person-edit" }, nameBox, titleBox, rosterBox, ktBox, ktNote, safetyLabel, maintLabel, h("span", { class: "sub" }, person.email)),
+        h("td", { class: "person-edit" }, nameBox, titleBox, rosterBox, ktBox, ktNote, safetyLabel, maintLabel, trainerLabel, h("span", { class: "sub" }, person.email)),
         h("td", null, role),
         h("td", null, station.node),
         h("td", null, active),
