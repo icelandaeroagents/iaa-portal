@@ -53,7 +53,7 @@
     const setup = h("section", { class: "panel" + (ready ? "" : " panel-attention"), "aria-labelledby": "bk-setup" },
       h("h2", { id: "bk-setup" }, ready ? "Set up ✓" : "Setting up"),
       ready
-        ? h("p", null, `Every Sunday from 02:00 Notion is copied to your Google Shared drive (as ${cfg.service_account}), using the Notion connection “${cfg.connection || "?"}”. The 12 newest backups are kept.`)
+        ? h("p", null, `Every Sunday from 02:00 Notion is copied to your Google Shared drive (as ${cfg.service_account}), using the Notion connection “${cfg.connection || "?"}”. The 8 newest backups are kept (8 weeks), as the Data Protection Policy says.`)
         : h("div", null,
             h("p", null, "A one-time setup in Google, then three settings in Vercel. Until then you can still use “Check what’s included”."),
             h("ol", { class: "bk-steps" },
